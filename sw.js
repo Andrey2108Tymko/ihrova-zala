@@ -1,5 +1,5 @@
 // Згенеровано build-site.js
-const CACHE = 'arcade-50d0de3927';
+const CACHE = 'arcade-71efd4629c';
 const FILES = [
  "./",
  "./index.html",
