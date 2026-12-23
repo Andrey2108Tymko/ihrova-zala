@@ -2,17 +2,23 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Чотири в ряд</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
   .top { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   .top .btn { font-size: 14px; padding: 7px 14px; }
   .top .btn.on { outline: 2px solid var(--accent); }
   #status { font-size: 20px; font-weight: 600; min-height: 28px; }
   canvas { cursor: pointer; }
   #score { color: var(--muted); font-size: 14px; }
+  html.land body { display: grid; grid-template-columns: minmax(0, 260px) auto; grid-template-rows: auto auto 1fr; align-content: center; justify-content: center; column-gap: 22px; row-gap: 8px; padding: 8px 12px; }
+  html.land .top { grid-column: 1; justify-content: flex-start; gap: 6px; }
+  html.land .top .btn { font-size: 13px; padding: 6px 12px; }
+  html.land #status { grid-column: 1; font-size: 18px; }
+  html.land #score { grid-column: 1; align-self: start; }
+  html.land canvas { grid-column: 2; grid-row: 1 / 4; align-self: center; }
 </style>
 </head>
 <body>
@@ -35,7 +41,7 @@ const COL = ['', '#ff5d6c', '#ffd25e'], NAMES = ['', 'Червоні', 'Жовт
 const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
 let S, board, turn, over, mode = MODES[1], hoverC = -1, drop = null, winLine = null, thinking = false;
 let net = null, me = 1, firstTurn = 1, remoteQ = [];
-function resize() { S = Math.floor(Math.min((innerWidth - 24) / C, (innerHeight - 190) / (R + 1), 90)); const d = devicePixelRatio || 1; cv.width = C * S * d; cv.height = (R + 1) * S * d; cv.style.width = C * S + 'px'; cv.style.height = (R + 1) * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
+function resize() { S = Math.floor(isLand() ? Math.min((innerWidth - 310) / C, (innerHeight - 20) / (R + 1)) : Math.min((innerWidth - 24) / C, (innerHeight - 190) / (R + 1), 90)); const d = devicePixelRatio || 1; cv.width = C * S * d; cv.height = (R + 1) * S * d; cv.style.width = C * S + 'px'; cv.style.height = (R + 1) * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
 addEventListener('resize', resize); resize();
 MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = m.name; b.onclick = () => pickMode(m); b.dataset.id = m.id; $('modes').appendChild(b); });
 

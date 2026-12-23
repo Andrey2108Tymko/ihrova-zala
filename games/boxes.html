@@ -2,14 +2,16 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Ящики</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
   .hud { display: flex; gap: 22px; font-size: 17px; margin-bottom: 12px; align-items: center; flex-wrap: wrap; justify-content: center; }
   .hud b { color: var(--gold); }
   .hud .btn { font-size: 14px; padding: 6px 14px; }
+  html.land .hud { margin-bottom: 6px; font-size: 15px; gap: 14px; flex-wrap: nowrap; }
+  html.land .hud .btn { font-size: 13px; padding: 5px 12px; }
 </style>
 </head>
 <body>
@@ -145,7 +147,7 @@ function load(i) {
 function hud() { $('lv').textContent = lvl + 1; $('mv').textContent = moves; $('bestEl').innerHTML = save.best[lvl] ? `Рекорд <b>${save.best[lvl]}</b>` : ''; }
 function resize() {
   if (!w) return;
-  S = Math.floor(Math.min((innerWidth - 32) / w, (innerHeight - 120 - TouchPad.height()) / h, 64));
+  S = Math.floor(Math.min((innerWidth - 32 - 2 * TouchPad.side()) / w, (innerHeight - (isLand() ? 56 : 120) - TouchPad.height()) / h, 64));
   const d = devicePixelRatio || 1; cv.width = w * S * d; cv.height = h * S * d; cv.style.width = w * S + 'px'; cv.style.height = h * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0);
 }
 addEventListener('resize', resize);

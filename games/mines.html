@@ -2,11 +2,11 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Сапер</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 16px 60px; }
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 16px 60px; }
   .top { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 12px; }
   .top .btn { font-size: 14px; padding: 8px 16px; }
   .top .btn.ghost.on { outline: 2px solid var(--accent); }
@@ -20,6 +20,13 @@
   .cell.boom { background: var(--bad); }
   .n1 { color: #5cb8ff; } .n2 { color: #4fd18b; } .n3 { color: #ff5d6c; } .n4 { color: #c58bff; } .n5 { color: #ff9f43; } .n6 { color: #4fd1d9; } .n7 { color: #fff; } .n8 { color: #9aa3c7; }
   #msg { min-height: 26px; margin-top: 12px; font-size: 18px; }
+  html.land body { display: grid; grid-template-columns: 190px auto; grid-template-rows: auto auto 1fr; align-content: center; justify-content: center; column-gap: 22px; padding: 8px 12px; }
+  html.land .top { grid-column: 1; justify-content: flex-start; gap: 6px; margin-bottom: 8px; }
+  html.land .top .btn { font-size: 13px; padding: 6px 12px; }
+  html.land .hud { grid-column: 1; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 16px; margin-bottom: 4px; }
+  html.land #msg { grid-column: 1; margin-top: 6px; font-size: 16px; }
+  html.land .hint { display: none; }
+  html.land #board { grid-column: 2; grid-row: 1 / 4; align-self: center; }
 </style>
 </head>
 <body>
@@ -50,12 +57,17 @@ function modeLabels() {
 }
 $('flagMode').onclick = () => { flagMode = !flagMode; $('flagMode').textContent = `🚩 Режим прапорців: ${flagMode ? 'увімк' : 'вимк'}`; };
 
+// розмір клітинок під екран (і після повороту телефона)
+function fit() {
+  const land = isLand();
+  const s = Math.max(18, Math.min(36, Math.floor(Math.min((innerWidth - (land ? 240 : 40)) / GW, (innerHeight - (land ? 24 : 200)) / GH)) - 2));
+  const board = $('board'); board.style.setProperty('--s', s + 'px'); board.style.gridTemplateColumns = `repeat(${GW}, ${s}px)`;
+}
+addEventListener('resize', () => { if (GW) fit(); });
 function newGame() {
   GW = mode.w; GH = mode.h; if (innerHeight > innerWidth && GW > GH) [GW, GH] = [GH, GW];
   clearInterval(timer); started = false; over = false; opened = 0; flags = 0;
-  const s = Math.max(18, Math.min(36, Math.floor(Math.min((innerWidth - 40) / GW, (innerHeight - 220) / GH)) - 2));
-  const board = $('board'); board.innerHTML = ''; board.style.setProperty('--s', s + 'px');
-  board.style.gridTemplateColumns = `repeat(${GW}, ${s}px)`;
+  const board = $('board'); board.innerHTML = ''; fit();
   cells = [];
   for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
     const el = document.createElement('div'); el.className = 'cell';

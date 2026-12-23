@@ -48,5 +48,8 @@ const Sync = {
 if (SITE_STATIC && 'serviceWorker' in navigator) addEventListener('load', () => {
   navigator.serviceWorker.register(new URL(location.pathname.includes('/games/') ? '../sw.js' : 'sw.js', location.href)).catch(() => {});
 });
+// вийшла нова версія ігор — головна сторінка перезавантажується сама (гру посеред партії не чіпаємо)
+if (SITE_STATIC && 'serviceWorker' in navigator && navigator.serviceWorker.controller && !location.pathname.includes('/games/'))
+  navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
 addEventListener('pagehide', () => { if (Sync.timer) { clearTimeout(Sync.timer); Sync.timer = null; Sync.push(true); } });
 Sync.seed({"arcade:platformer":"{\"unlocked\":2,\"coins\":{\"0\":12},\"label\":\"Пройдено 1 з 6\"}","arcade:towers":"{\"unlocked\":23,\"stars\":{\"0\":1,\"1\":1,\"2\":1,\"3\":2,\"4\":2,\"5\":3,\"6\":2,\"7\":3,\"8\":2,\"9\":2,\"10\":1,\"11\":2,\"12\":2,\"13\":2,\"14\":3,\"15\":2,\"16\":3,\"17\":3,\"18\":3,\"19\":3,\"20\":2,\"21\":2},\"endless\":{},\"label\":\"Карти: 22 з 40 · ★ 47/120\"}","arcade:match3":"{\"unlocked\":3,\"done\":{\"0\":1310,\"1\":1440},\"label\":\"Пройдено 2 з 20\"}","arcade:blocks":"{\"best\":226,\"label\":\"Рекорд: 226\"}","arcade:golf":"{\"unlocked\":4,\"best\":{\"0\":1,\"1\":1,\"2\":2},\"label\":\"Лунок: 3 з 9\"}","arcade:runner":"{\"best\":387,\"label\":\"Рекорд: 387\"}","arcade:memory":"{\"mid\":17,\"label\":\"Найкраще: 4 × 4 — 17 ход.\"}","arcade:snake":"{\"best\":0,\"label\":\"Рекорд: 0\"}","arcade:clicker":"{\"gold\":0,\"total\":0,\"clicks\":0,\"own\":{},\"saved\":1797884130461,\"label\":\"Золото: 0 · 0/с\"}"});

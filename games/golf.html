@@ -2,14 +2,16 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Міні-гольф</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
   .hud { display: flex; gap: 22px; font-size: 17px; align-items: center; flex-wrap: wrap; justify-content: center; }
   .hud b { color: var(--gold); }
   .hud .btn { font-size: 13px; padding: 6px 14px; }
+  html.land body { flex-direction: row; gap: 22px; }
+  html.land .hud { flex-direction: column; align-items: flex-start; gap: 8px; font-size: 15px; width: 110px; }
   canvas { border-radius: 14px; box-shadow: 0 0 0 8px #5b3d2e; touch-action: none; cursor: crosshair; }
 </style>
 </head>
@@ -44,7 +46,7 @@ const HOLES = [
 const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
 let sc = 1;
 let TR = false, DPR = 1;
-function resize() { TR = IS_TOUCH && innerHeight > innerWidth; const fw = TR ? AH : AW, fh = TR ? AW : AH; sc = Math.min((innerWidth - 40) / fw, (innerHeight - 110) / fh); const d = DPR = devicePixelRatio || 1; cv.width = fw * sc * d; cv.height = fh * sc * d; cv.style.width = fw * sc + 'px'; cv.style.height = fh * sc + 'px'; if (TR) ctx.setTransform(0, sc * d, sc * d, 0, 0, 0); else ctx.setTransform(sc * d, 0, 0, sc * d, 0, 0); }
+function resize() { TR = IS_TOUCH && innerHeight > innerWidth; const fw = TR ? AH : AW, fh = TR ? AW : AH; sc = isLand() ? Math.min((innerWidth - 170) / fw, (innerHeight - 28) / fh) : Math.min((innerWidth - 40) / fw, (innerHeight - 110) / fh); const d = DPR = devicePixelRatio || 1; cv.width = fw * sc * d; cv.height = fh * sc * d; cv.style.width = fw * sc + 'px'; cv.style.height = fh * sc + 'px'; if (TR) ctx.setTransform(0, sc * d, sc * d, 0, 0, 0); else ctx.setTransform(sc * d, 0, 0, sc * d, 0, 0); }
 addEventListener('resize', resize); resize();
 
 let save = Store.get('golf', { unlocked: 1, best: {} });

@@ -2,11 +2,11 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Пари</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 16px 60px; }
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 16px 60px; }
   .top { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 12px; }
   .top .btn { font-size: 14px; padding: 8px 16px; }
   .top .btn.on { outline: 2px solid var(--accent); }
@@ -22,6 +22,12 @@
   .front { background: #f4f1ff; transform: rotateY(180deg); font-size: calc(var(--s) * .55); }
   .card.done .front { background: #c9f5dc; }
   #msg { min-height: 28px; margin-top: 16px; font-size: 18px; }
+  html.land body { display: grid; grid-template-columns: 200px auto; grid-template-rows: auto auto 1fr; align-content: center; justify-content: center; column-gap: 24px; padding: 8px 12px; }
+  html.land .top { grid-column: 1; justify-content: flex-start; gap: 6px; margin-bottom: 8px; }
+  html.land .top .btn { font-size: 13px; padding: 6px 12px; }
+  html.land .hud { grid-column: 1; flex-direction: column; gap: 4px; font-size: 16px; margin-bottom: 4px; }
+  html.land #msg { grid-column: 1; margin-top: 6px; font-size: 16px; }
+  html.land #board { grid-column: 2; grid-row: 1 / 4; align-self: center; }
 </style>
 </head>
 <body>
@@ -40,12 +46,18 @@ function labels() {
   const d = Store.get('memory');
   [...$('modes').children].forEach(b => { const m = MODES.find(x => x.id === b.dataset.id); b.classList.toggle('on', m === mode); b.textContent = m.name + (d[m.id] ? ` · ${d[m.id]} ход.` : ''); });
 }
+// розмір карток під екран (і після повороту телефона)
+function fit() {
+  const land = isLand(), gap = land ? 7 : 10;
+  const s = Math.floor(Math.min(110, (innerWidth - (land ? 250 : 40)) / mode.c - gap, (innerHeight - (land ? 24 : 200)) / (mode.r * 1.2) - gap));
+  const b = $('board'); b.style.gap = gap + 'px'; b.style.gridTemplateColumns = `repeat(${mode.c}, ${s}px)`; b.style.setProperty('--s', s + 'px');
+}
+addEventListener('resize', () => { if (mode) fit(); });
 function newGame() {
   clearInterval(timer); t0 = null; moves = 0; pairs = 0; open = []; lock = false;
   const n = mode.c * mode.r / 2, icons = ICONS.slice().sort(() => Math.random() - .5).slice(0, n), deck = [...icons, ...icons];
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
-  const s = Math.floor(Math.min(110, (innerWidth - 40) / mode.c - 10, (innerHeight - 220) / (mode.r * 1.2) - 10));
-  const b = $('board'); b.innerHTML = ''; b.style.gridTemplateColumns = `repeat(${mode.c}, ${s}px)`; b.style.setProperty('--s', s + 'px');
+  const b = $('board'); b.innerHTML = ''; fit();
   deck.forEach(icon => {
     const el = document.createElement('div'); el.className = 'card'; el.innerHTML = `<div class="inner"><div class="face back"></div><div class="face front">${icon}</div></div>`;
     el.onclick = () => flip(el, icon); b.appendChild(el);

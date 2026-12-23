@@ -52,3 +52,8 @@ html.touch .kb-only { display: none; }
 .touch-only { display: none; }
 html.touch .touch-only { display: inline; }
 @media (orientation: portrait) { body.has-pad { padding-bottom: var(--pad-h); box-sizing: border-box; } }
+
+/* ---------- телефон горизонтально ---------- */
+/* середні кнопки (← Ігри, ⟲, ▼…) стають стовпчиком над правими, щоб не закривати поле */
+html.land .tpad { align-items: flex-end; }
+html.land .tp-center { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--tp-rh, 64px) + 14px); flex-direction: column-reverse; align-items: flex-end; gap: 8px; }

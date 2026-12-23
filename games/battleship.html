@@ -2,11 +2,11 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Морський бій</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 14px 10px 70px; gap: 10px; }
+  body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; padding: 14px 10px 70px; gap: 10px; }
   .top { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   .top .btn { font-size: 14px; padding: 7px 14px; }
   .top .btn.on { outline: 2px solid var(--accent); }
@@ -29,6 +29,16 @@
   .c.sunk::after { content: "✕"; color: #fff; font-weight: 900; }
   .ctl { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   #score { color: var(--muted); font-size: 13px; }
+  html.land body { display: grid; grid-template-columns: auto 190px; grid-template-rows: auto auto auto 1fr; grid-template-areas: "top top" "boards status" "boards ctl" "boards score";
+    justify-content: center; align-content: center; padding: 6px 10px; gap: 6px 18px; }
+  html.land .top { grid-area: top; } html.land .top .btn { font-size: 13px; padding: 5px 12px; }
+  html.land #status { grid-area: status; font-size: 16px; text-align: left; }
+  html.land .boards { grid-area: boards; flex-wrap: nowrap; gap: 14px; }
+  html.land .bwrap h3 { font-size: 12px; }
+  html.land .board.big { --w: min(calc(100dvh - 92px), 36vw); }
+  html.land .board.small { --w: min(calc(100dvh - 150px), 26vw); }
+  html.land .ctl { grid-area: ctl; flex-direction: column; align-items: stretch; }
+  html.land #score { grid-area: score; }
 </style>
 </head>
 <body>

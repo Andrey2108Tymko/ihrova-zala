@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Оборона</title>
 <link rel="stylesheet" href="common.css">
 <style>
@@ -53,6 +53,18 @@
     #info { font-size: 12px; height: 64px; flex-wrap: wrap; align-content: center; gap: 5px; }
     #next { font-size: 12px; }
   }
+  /* телефон горизонтально: зверху рядок стану, праворуч — вежі й підказки, решта — карта */
+  html.land body { display: grid; grid-template-columns: auto 172px; grid-template-rows: auto auto 1fr; grid-template-areas: "hud hud" "cv bar" "cv info";
+    justify-content: center; align-content: center; gap: 6px 10px; padding: 4px 8px; }
+  html.land .hud { grid-area: hud; gap: 5px; font-size: 13px; flex-wrap: nowrap; }
+  html.land .hud .st { padding: 3px 8px; } html.land .hud .btn { font-size: 13px; padding: 5px 11px; }
+  html.land #next { display: none; }
+  html.land #c { grid-area: cv; align-self: center; }
+  html.land .bar { grid-area: bar; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 0; align-self: end; }
+  html.land .tw, html.land .ab { padding: 3px 6px 3px 3px; font-size: 12px; justify-content: flex-start; }
+  html.land .tw small, html.land .tw .nm, html.land .ab .lbl { display: none; } html.land .tw canvas { width: 28px; height: 28px; }
+  html.land .sep { display: none; }
+  html.land #info { grid-area: info; height: auto; flex-direction: column; align-items: stretch; justify-content: flex-start; font-size: 12px; text-align: left; padding: 0; gap: 5px; }
 </style>
 </head>
 <body>
@@ -832,8 +844,11 @@ function draw() {
 function resize() {
   TR = IS_TOUCH && innerHeight > innerWidth;
   const cols = TR ? GH : GW, rows = TR ? GW : GH;
-  const used = ['hud', 'bar', 'info'].reduce((a, id) => a + $(id).offsetHeight, 0) + 8 * 3 + 20;
-  T = Math.max(12, Math.floor(Math.min((innerWidth - 16) / cols, (innerHeight - used) / rows)));
+  if (isLand()) T = Math.max(12, Math.floor(Math.min((innerWidth - 172 - 34) / cols, (innerHeight - $('hud').offsetHeight - 18) / rows)));
+  else {
+    const used = ['hud', 'bar', 'info'].reduce((a, id) => a + $(id).offsetHeight, 0) + 8 * 3 + 20;
+    T = Math.max(12, Math.floor(Math.min((innerWidth - 16) / cols, (innerHeight - used) / rows)));
+  }
   const d = devicePixelRatio || 1;
   cv.width = cols * T * d; cv.height = rows * T * d; cv.style.width = cols * T + 'px'; cv.style.height = rows * T + 'px';
   renderBG();

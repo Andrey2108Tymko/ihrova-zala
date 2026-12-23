@@ -2,11 +2,11 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Блокопад</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 22px; }
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 22px; }
   canvas { background: #0f1330; border-radius: 10px; box-shadow: 0 0 0 2px #262c5c; }
   .side { display: flex; flex-direction: column; gap: 14px; min-width: 130px; }
   .box { background: var(--panel); border-radius: 12px; padding: 12px 14px; }
@@ -18,6 +18,10 @@
     .box { padding: 5px 10px; } .box b { font-size: 16px; } .box small { font-size: 10px; }
     #nx { width: 60px; height: 40px; }
   }
+  html.land body { gap: 12px; }
+  html.land .side { display: grid; grid-template-columns: auto auto; gap: 6px; min-width: 0; }
+  html.land .box { padding: 5px 10px; } html.land .box b { font-size: 16px; } html.land .box small { font-size: 10px; }
+  html.land #nx { width: 60px; height: 40px; }
 </style>
 </head>
 <body>
@@ -46,7 +50,7 @@ const SHAPES = [
 const COLORS = ['#4fd1d9', '#ffd25e', '#c58bff', '#5c8dff', '#ff9f43', '#4fd18b', '#ff5d6c'];
 const cv = document.getElementById('c'), ctx = cv.getContext('2d'), nx = document.getElementById('nx').getContext('2d'), $ = id => document.getElementById(id);
 let B;
-function resize() { const narrow = innerWidth < 600; B = Math.floor(narrow ? Math.min((innerHeight - 110 - TouchPad.height()) / ROWS, (innerWidth - 24) / COLS) : Math.min((innerHeight - 40) / ROWS, (innerWidth - 220) / COLS)); const d = devicePixelRatio || 1; cv.width = COLS * B * d; cv.height = ROWS * B * d; cv.style.width = COLS * B + 'px'; cv.style.height = ROWS * B + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
+function resize() { const narrow = innerWidth < 600; B = Math.floor(isLand() ? (innerHeight - 12) / ROWS : narrow ? Math.min((innerHeight - 72 - TouchPad.height()) / ROWS, (innerWidth - 24) / COLS) : Math.min((innerHeight - 40) / ROWS, (innerWidth - 220) / COLS)); const d = devicePixelRatio || 1; cv.width = COLS * B * d; cv.height = ROWS * B * d; cv.style.width = COLS * B + 'px'; cv.style.height = ROWS * B + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
 addEventListener('resize', resize); resize();
 
 let board, cur, next, bag = [], score, lines, level, dropT, running = false, paused = false, flash = [];

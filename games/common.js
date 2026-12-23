@@ -59,10 +59,31 @@ const Sound = {
 // left/right можна задати як 'dpad' (хрестовина зі стрілок) або { dpad: true, repeat }.
 const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
 if (IS_TOUCH) document.documentElement.classList.add('touch');
+// html.land — телефон лежить горизонтально (низький екран): ігри розкладають панелі збоку від поля
+const isLand = () => innerWidth > innerHeight && innerHeight < 560;
+const markLand = () => document.documentElement.classList.toggle('land', isLand());
+markLand(); addEventListener('resize', markLand);
+// На весь екран: на Android/планшетах — після першого дотику; на iPhone — коли гру додано на початковий екран.
+const FullScreen = {
+  can: !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen),
+  standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+  enter() {
+    const el = document.documentElement;
+    if (!FullScreen.can || FullScreen.standalone || document.fullscreenElement || document.webkitFullscreenElement) return;
+    try { const r = (el.requestFullscreen || el.webkitRequestFullscreen).call(el, { navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+  },
+};
+if (IS_TOUCH && FullScreen.can && !FullScreen.standalone) addEventListener('pointerup', FullScreen.enter, true);
 const TouchPad = {
   el: null, h: 0,
   // скільки місця знизу зайняли кнопки (у горизонтальному положенні кнопки лежать поверх гри)
   height() { return this.el && innerHeight > innerWidth ? this.h : 0; },
+  // скільки місця з кожного боку займають кнопки, коли телефон лежить горизонтально
+  side() {
+    if (!this.el || innerHeight > innerWidth) return 0;
+    let w = 0; for (const c of this.el.querySelectorAll('.tp-cluster')) w = Math.max(w, c.getBoundingClientRect().width);
+    return w ? w + 24 : 0;
+  },
   key(type, code) {
     const key = code === 'Space' ? ' ' : code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code;
     window.dispatchEvent(new KeyboardEvent(type, { code, key, bubbles: true, cancelable: true }));
@@ -96,7 +117,11 @@ const TouchPad = {
     const pad = document.createElement('div'); pad.className = 'tpad';
     const mid = TouchPad.cluster(center); mid.classList.add('tp-center');
     const back = document.createElement('a'); back.href = '../index.html'; back.className = 'tp-back'; back.textContent = '← Ігри'; mid.prepend(back);
-    pad.append(TouchPad.cluster(left), mid, TouchPad.cluster(right));
+    const rc = TouchPad.cluster(right);
+    pad.append(TouchPad.cluster(left), mid, rc);
+    // висота правого стовпчика — щоб у горизонтальному положенні середні кнопки стали над ним
+    const rh = () => pad.style.setProperty('--tp-rh', (rc.getBoundingClientRect().height || 64) + 'px');
+    addEventListener('resize', rh); setTimeout(rh, 0);
     const place = () => { document.body.appendChild(pad); document.body.classList.add('has-pad'); document.body.style.setProperty('--pad-h', height + 'px'); };
     if (document.body) place(); else document.addEventListener('DOMContentLoaded', place);
     this.el = pad; this.h = height; pad.style.height = height + 'px';

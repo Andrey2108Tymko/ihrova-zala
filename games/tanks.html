@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Танкова дуель</title>
 <link rel="stylesheet" href="common.css">
 <style>
@@ -15,26 +15,30 @@
   #fire { position: absolute; right: 28px; bottom: 28px; width: 96px; height: 96px; border-radius: 50%; background: rgba(255,93,108,.35); border: 3px solid rgba(255,255,255,.5); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 16px; }
   #fire.on { background: rgba(255,93,108,.7); }
   #stick { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 3px solid rgba(255,255,255,.35); background: rgba(255,255,255,.06); display: none; }
+  #stick2 { border-color: rgba(255,107,107,.55); } #stick2 > div { background: rgba(255,107,107,.6); }
+  body.duo #fire, body.duo #stickHint { display: none; }
+  #duoHint { display: none; position: absolute; inset: 0; pointer-events: none; color: rgba(255,255,255,.35); font-size: 13px; }
+  body.duo #duoHint { display: block; }
+  #duoHint span { position: absolute; }
   #knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.5); }
   #stickHint { position: absolute; left: 28px; bottom: 40px; color: rgba(255,255,255,.4); font-size: 14px; }
   #rotate { display: none; position: fixed; inset: 0; z-index: 60; background: rgba(8,10,22,.95); align-items: center; justify-content: center; flex-direction: column; font-size: 20px; text-align: center; padding: 20px; gap: 12px; }
   #rotate span { font-size: 64px; }
-  @media (orientation: portrait) and (pointer: coarse) { body.playing #rotate { display: flex; } }
   .back-btn { z-index: 15; }
+  @media (orientation: portrait) and (pointer: coarse) { body.playing { padding-bottom: 150px; } body.playing.duo { padding-bottom: 0; } }
 </style>
 </head>
 <body>
 <div class="hud"><span class="blue">Синій: <span id="s1">0</span></span><span class="red">Червоний: <span id="s2">0</span></span></div>
 <canvas id="c"></canvas>
-<div id="touch"><div id="stickHint">← веди пальцем тут</div><div id="stick"><div id="knob"></div></div><div id="fire">ВОГОНЬ</div></div>
-<div id="rotate"><span>📱↻</span>Поверни телефон горизонтально</div>
+<div id="touch"><div id="duoHint"></div><div id="stickHint">← веди пальцем тут</div><div id="stick"><div id="knob"></div></div><div id="fire">ВОГОНЬ</div></div>
 <div class="overlay" id="ov">
   <h1>Танкова дуель</h1>
   <p id="msg">Снаряди відскакують від стін. Перемагає той, хто першим виграє 5 раундів.</p>
   <p><span class="blue"><b>Синій:</b> <kbd>W</kbd><kbd>S</kbd> — їхати, <kbd>A</kbd><kbd>D</kbd> — поворот, <kbd>Пробіл</kbd> — вогонь</span></p>
   <p><span class="red"><b>Червоний:</b> стрілки, <kbd>Enter</kbd> — вогонь</span></p>
-  <p>На телефоні: джойстик ліворуч (танк їде туди, куди ведеш палець), кнопка вогню праворуч.</p>
-  <div class="row"><button class="btn ghost" id="local">Двоє за однією клавіатурою</button><button class="btn" id="online">🌐 Онлайн удвох</button><button class="btn" id="again" style="display:none">Реванш</button></div>
+  <p>На телефоні: веди пальцем — танк їде туди, куди ведеш; кнопка ВОГОНЬ стріляє. Удвох на одному телефоні кожен грає на своїй половині екрана: веди пальцем, щоб їхати, а короткий дотик чи другий палець — постріл.</p>
+  <div class="row"><button class="btn ghost" id="local">Удвох на одному пристрої</button><button class="btn" id="online">🌐 Онлайн удвох</button><button class="btn" id="again" style="display:none">Реванш</button></div>
   <div class="hint" id="total"></div>
 </div>
 <script src="sync.js"></script><script src="common.js"></script>
@@ -43,10 +47,15 @@
 const AW = 960, AH = 600, R = 18;
 const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
 if (Net.isTouch) document.body.classList.add('touch');
+// TR — телефон вертикально: поле повернуте на 90° (верх поля — праворуч)
+let TR = false, SC = 1;
 function resize() {
-  const s = Math.min((innerWidth - 16) / AW, (innerHeight - 50) / AH), d = devicePixelRatio || 1;
-  cv.width = AW * s * d; cv.height = AH * s * d; cv.style.width = AW * s + 'px'; cv.style.height = AH * s + 'px'; ctx.setTransform(s * d, 0, 0, s * d, 0, 0);
+  TR = IS_TOUCH && innerHeight > innerWidth;
+  const fw = TR ? AH : AW, fh = TR ? AW : AH, s = SC = Math.min((innerWidth - 16) / fw, (innerHeight - 50 - (TR ? 150 : 0)) / fh), d = devicePixelRatio || 1;
+  cv.width = fw * s * d; cv.height = fh * s * d; cv.style.width = fw * s + 'px'; cv.style.height = fh * s + 'px';
+  if (TR) ctx.setTransform(0, -s * d, s * d, 0, 0, AW * s * d); else ctx.setTransform(s * d, 0, 0, s * d, 0, 0);
 }
+function txt(t, x, y) { if (!TR) return ctx.fillText(t, x, y); ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 2); ctx.fillText(t, 0, 0); ctx.restore(); }
 addEventListener('resize', resize); resize();
 
 const COLORS = [{ color: '#5cb8ff', dark: '#1d4f7a' }, { color: '#ff6b6b', dark: '#7a2222' }];
@@ -55,33 +64,54 @@ addEventListener('keydown', e => { keys[e.code] = true; if (['Space', 'Enter', '
 addEventListener('keyup', e => keys[e.code] = false);
 
 // ---- сенсорне керування ----
-const touch = { joy: null, fire: false, id: null };
-const stick = $('stick'), knob = $('knob'), fireBtn = $('fire');
+// Онлайн/один гравець: джойстик ліворуч + кнопка ВОГОНЬ.
+// Удвох на одному телефоні: кожен на своїй половині екрана (горизонтально — ліва синя, права червона;
+// вертикально — нижня синя, верхня червона). Веди пальцем — їдеш, короткий дотик або другий палець — вогонь.
+const stick = $('stick'), fireBtn = $('fire');
+const stick2 = stick.cloneNode(true); stick2.id = 'stick2'; stick2.classList.add('red'); $('touch').appendChild(stick2);
+const pads = [{ joy: null, fire: false, id: null, el: stick }, { joy: null, fire: false, id: null, el: stick2 }];
+const touch = pads[0];
+const fingers = new Map(); // pointerId -> { pad, kind: 'joy' | 'fire', t, x, y }
+const split = () => !online;
+function padOf(e) { if (!split()) return 0; return TR ? (e.clientY > innerHeight / 2 ? 0 : 1) : (e.clientX < innerWidth / 2 ? 0 : 1); }
+function pulseFire(p) { p.fire = true; clearTimeout(p.ft); p.ft = setTimeout(() => { if (![...fingers.values()].some(f => f.pad === p && f.kind === 'fire')) p.fire = false; }, 140); }
 $('touch').addEventListener('pointerdown', e => {
-  if (e.target === fireBtn) { touch.fire = true; fireBtn.classList.add('on'); fireBtn.setPointerCapture(e.pointerId); return; }
-  if (e.clientX > innerWidth * .6) return;
-  touch.id = e.pointerId; touch.ox = e.clientX; touch.oy = e.clientY; touch.joy = { ang: 0, mag: 0 };
-  stick.style.display = 'block'; stick.style.left = e.clientX - 60 + 'px'; stick.style.top = e.clientY - 60 + 'px'; knob.style.left = knob.style.top = '35px';
+  try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
+  if (e.target === fireBtn) { touch.fire = true; fireBtn.classList.add('on'); fingers.set(e.pointerId, { pad: touch, kind: 'fire' }); return; }
+  if (!split() && e.clientX > innerWidth * .6) return;
+  const p = pads[padOf(e)];
+  if (p.id !== null) { p.fire = true; fingers.set(e.pointerId, { pad: p, kind: 'fire' }); return; } // другий палець на своїй половині — вогонь
+  p.id = e.pointerId; p.ox = e.clientX; p.oy = e.clientY; p.joy = { ang: 0, mag: 0 };
+  fingers.set(e.pointerId, { pad: p, kind: 'joy', t: performance.now(), moved: 0 });
+  p.el.style.display = 'block'; p.el.style.left = e.clientX - 60 + 'px'; p.el.style.top = e.clientY - 60 + 'px';
+  const kn = p.el.firstElementChild; kn.style.left = kn.style.top = '35px';
   $('stickHint').style.display = 'none';
 });
 $('touch').addEventListener('pointermove', e => {
-  if (e.pointerId !== touch.id || !touch.joy) return;
-  const dx = e.clientX - touch.ox, dy = e.clientY - touch.oy, d = Math.min(50, Math.hypot(dx, dy)), a = Math.atan2(dy, dx);
-  touch.joy = { ang: a, mag: d / 50 };
-  knob.style.left = 35 + Math.cos(a) * d + 'px'; knob.style.top = 35 + Math.sin(a) * d + 'px';
+  const f = fingers.get(e.pointerId); if (!f || f.kind !== 'joy') return;
+  const p = f.pad, dx = e.clientX - p.ox, dy = e.clientY - p.oy, d = Math.min(50, Math.hypot(dx, dy)), a = Math.atan2(dy, dx);
+  f.moved = Math.max(f.moved, Math.hypot(dx, dy));
+  p.joy = { ang: TR ? a + Math.PI / 2 : a, mag: d / 50 };
+  const kn = p.el.firstElementChild; kn.style.left = 35 + Math.cos(a) * d + 'px'; kn.style.top = 35 + Math.sin(a) * d + 'px';
 });
 const endPtr = e => {
-  if (e.target === fireBtn || e.pointerId !== touch.id) { if (e.target === fireBtn) { touch.fire = false; fireBtn.classList.remove('on'); } }
-  if (e.pointerId === touch.id) { touch.joy = null; touch.id = null; stick.style.display = 'none'; }
+  const f = fingers.get(e.pointerId); if (!f) return; fingers.delete(e.pointerId);
+  const p = f.pad;
+  if (f.kind === 'fire') { if (![...fingers.values()].some(g => g.pad === p && g.kind === 'fire')) p.fire = false; fireBtn.classList.remove('on'); return; }
+  p.joy = null; p.id = null; p.el.style.display = 'none';
+  if (split() && f.moved < 14 && performance.now() - f.t < 260) pulseFire(p); // короткий дотик — постріл
 };
 $('touch').addEventListener('pointerup', endPtr); $('touch').addEventListener('pointercancel', endPtr);
+const padJoy = p => p.joy && p.joy.mag > .25 ? { ang: +p.joy.ang.toFixed(3), mag: +p.joy.mag.toFixed(2) } : null;
 
 function readInput(set) { // set: 'p1' | 'p2' | 'any'
   const k = c => !!keys[c];
   const W = set === 'p2' ? ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'] : ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space'];
   let up = k(W[0]), down = k(W[1]), left = k(W[2]), right = k(W[3]), fire = k(W[4]);
-  if (set === 'any') { up ||= k('ArrowUp'); down ||= k('ArrowDown'); left ||= k('ArrowLeft'); right ||= k('ArrowRight'); fire ||= k('Enter'); fire ||= touch.fire; }
-  return { mv: (up ? 1 : 0) - (down ? 1 : 0), turn: (right ? 1 : 0) - (left ? 1 : 0), fire, joy: set === 'any' && touch.joy && touch.joy.mag > .25 ? { ang: +touch.joy.ang.toFixed(3), mag: +touch.joy.mag.toFixed(2) } : null };
+  if (set === 'any') { up ||= k('ArrowUp'); down ||= k('ArrowDown'); left ||= k('ArrowLeft'); right ||= k('ArrowRight'); fire ||= k('Enter'); }
+  const p = set === 'p2' ? pads[1] : pads[0];
+  fire ||= p.fire;
+  return { mv: (up ? 1 : 0) - (down ? 1 : 0), turn: (right ? 1 : 0) - (left ? 1 : 0), fire, joy: padJoy(p) };
 }
 
 // ---- гра ----
@@ -104,8 +134,16 @@ function newRound(li = Math.floor(Math.random() * LAYOUTS.length)) {
 }
 function startMatch(isOnline) {
   clearTimeout(roundTimer); online = isOnline; wins = [0, 0]; updHud(); newRound();
-  $('ov').classList.add('hidden'); document.body.classList.add('playing');
+  $('ov').classList.add('hidden'); document.body.classList.add('playing'); document.body.classList.toggle('duo', !isOnline);
+  duoHint();
 }
+// підписи половин екрана для гри удвох
+function duoHint() {
+  const h = $('duoHint'), t = 'веди пальцем — їхати · дотик — вогонь';
+  h.innerHTML = TR ? `<span style="left:0;right:0;bottom:14px;text-align:center;color:#5cb8ff99">Синій: ${t}</span><span style="left:0;right:0;top:14px;text-align:center;transform:rotate(180deg);color:#ff6b6b99">Червоний: ${t}</span><span style="left:0;right:0;top:50%;border-top:1px dashed #ffffff22"></span>`
+    : `<span style="left:20px;bottom:14px;color:#5cb8ff99">Синій: ${t}</span><span style="right:20px;bottom:14px;color:#ff6b6b99">Червоний: ${t}</span><span style="top:0;bottom:0;left:50%;border-left:1px dashed #ffffff22"></span>`;
+}
+addEventListener('resize', duoHint);
 function updHud() { $('s1').textContent = wins[0]; $('s2').textContent = wins[1]; }
 $('local').onclick = () => { if (net) { net.close(); net = null; } startMatch(false); };
 $('online').onclick = () => {
@@ -229,11 +267,11 @@ function draw(dt) {
   if (!tanks || !walls) return;
   for (const w of walls) { ctx.fillStyle = '#4a5578'; ctx.fillRect(w.x, w.y, w.w, w.h); ctx.fillStyle = '#5d6a94'; ctx.fillRect(w.x, w.y, w.w, 4); }
   for (const t of tanks) { if (t.tx !== undefined) { t.x += (t.tx - t.x) * .5; t.y += (t.ty - t.y) * .5; } if (t.alive && t.x !== undefined) drawTank(t); }
-  if (online && tanks[0].x !== undefined) { const me = tanks[role === 'guest' ? 1 : 0]; if (me.alive) { ctx.fillStyle = '#fff'; ctx.font = '600 13px system-ui'; ctx.textAlign = 'center'; ctx.fillText('ти', me.x, me.y + R + 18); } }
+  if (online && tanks[0].x !== undefined) { const me = tanks[role === 'guest' ? 1 : 0]; if (me.alive) { ctx.fillStyle = '#fff'; ctx.font = '600 13px system-ui'; ctx.textAlign = 'center'; txt('ти', me.x, me.y + R + 18); } }
   for (const s of shells) { ctx.fillStyle = COLORS[s.o].color; ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, 7); ctx.fill(); }
   for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .95; p.vy *= .95; p.life -= dt; ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2)); ctx.fillStyle = p.color; ctx.fillRect(p.x - 2, p.y - 2, 4, 4); }
   ctx.globalAlpha = 1; parts = parts.filter(p => p.life > 0);
-  if (banner) { ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0, AH / 2 - 40, AW, 80); ctx.fillStyle = '#fff'; ctx.font = '700 34px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(banner, AW / 2, AH / 2); ctx.textBaseline = 'alphabetic'; }
+  if (banner) { ctx.save(); if (TR) { const d = devicePixelRatio || 1; ctx.setTransform(SC * d, 0, 0, SC * d, 0, 0); ctx.translate((AH - AW) / 2, (AW - AH) / 2); } ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0, AH / 2 - 40, AW, 80); ctx.fillStyle = '#fff'; ctx.font = '700 34px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(banner, AW / 2, AH / 2); ctx.textBaseline = 'alphabetic'; ctx.restore(); }
 }
 let last = performance.now(), lastIn = '';
 function loop(now) {

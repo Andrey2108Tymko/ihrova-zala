@@ -2,17 +2,23 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Реверсі</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
   .top { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   .top .btn { font-size: 14px; padding: 7px 14px; }
   .top .btn.on { outline: 2px solid var(--accent); }
   #status { font-size: 20px; font-weight: 600; min-height: 28px; text-align: center; }
   canvas { cursor: pointer; border-radius: 10px; box-shadow: 0 0 0 6px #3b2a1a; }
   #score { color: var(--muted); font-size: 14px; }
+  html.land body { display: grid; grid-template-columns: minmax(0, 260px) auto; grid-template-rows: auto auto 1fr; align-content: center; justify-content: center; column-gap: 22px; row-gap: 8px; padding: 8px 12px; }
+  html.land .top { grid-column: 1; justify-content: flex-start; gap: 6px; }
+  html.land .top .btn { font-size: 13px; padding: 6px 12px; }
+  html.land #status { grid-column: 1; font-size: 18px; }
+  html.land #score { grid-column: 1; align-self: start; }
+  html.land canvas { grid-column: 2; grid-row: 1 / 4; align-self: center; }
 </style>
 </head>
 <body>
@@ -28,7 +34,7 @@ const MODES = [{ id: 'easy', name: 'Проти ШІ: легко', d: 1 }, { id: 
 const W = [[100, -20, 10, 5, 5, 10, -20, 100], [-20, -50, -2, -2, -2, -2, -50, -20], [10, -2, 1, 1, 1, 1, -2, 10], [5, -2, 1, 0, 0, 1, -2, 5], [5, -2, 1, 0, 0, 1, -2, 5], [10, -2, 1, 1, 1, 1, -2, 10], [-20, -50, -2, -2, -2, -2, -50, -20], [100, -20, 10, 5, 5, 10, -20, 100]];
 const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
 let S, board, turn, mode = MODES[1], over, flips = [], lastMove = null, busy = false, net = null, me = 1;
-function resize() { S = Math.floor(Math.min((innerWidth - 32) / N, (innerHeight - 170) / N, 76)); const d = devicePixelRatio || 1; cv.width = cv.height = N * S * d; cv.style.width = cv.style.height = N * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
+function resize() { S = Math.floor(isLand() ? Math.min((innerWidth - 310) / N, (innerHeight - 20) / N) : Math.min((innerWidth - 32) / N, (innerHeight - 170) / N, 76)); const d = devicePixelRatio || 1; cv.width = cv.height = N * S * d; cv.style.width = cv.style.height = N * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
 addEventListener('resize', resize); resize();
 MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = m.name; b.dataset.id = m.id; b.onclick = () => pickMode(m); $('modes').appendChild(b); });
 

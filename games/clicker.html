@@ -2,11 +2,11 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Шахта</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 24px 16px 70px; }
+  body { min-height: 100vh; min-height: 100dvh; display: flex; justify-content: center; align-items: flex-start; padding: 24px 16px 70px; }
   .wrap { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(280px, 380px); gap: 24px; width: min(1000px, 100%); }
   @media (max-width: 720px) { .wrap { grid-template-columns: 1fr; } }
   .main { text-align: center; }
@@ -26,6 +26,18 @@
   .item .cnt { font-size: 22px; font-weight: 800; color: #5a6399; }
   .item .price { color: var(--gold); font-size: 13px; font-weight: 600; }
   .stats { margin-top: 24px; font-size: 13px; color: var(--muted); line-height: 1.7; }
+  @media (max-width: 720px) and (orientation: portrait) {
+    body { padding-top: 0; }
+    .main { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 12px 0 10px; box-shadow: 0 10px 14px -10px rgba(0,0,0,.7); }
+    .rate { margin-bottom: 10px; } #rock { width: 170px; height: 170px; font-size: 84px; }
+    .stats { display: none; } .reset { margin-top: 6px; }
+  }
+  html.land body { height: 100vh; height: 100dvh; overflow: hidden; padding: 8px 12px; align-items: stretch; }
+  html.land .wrap { grid-template-columns: 1fr minmax(260px, 1.1fr); gap: 16px; height: 100%; }
+  html.land .main { display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
+  html.land .rate { margin-bottom: 10px; } html.land .stats { margin-top: 10px; line-height: 1.4; }
+  html.land #rock { width: min(150px, 38dvh); height: min(150px, 38dvh); font-size: min(76px, 19dvh); flex: none; }
+  html.land .shop { overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 50px; }
   .reset { margin-top: 10px; background: none; border: 1px solid #3a4170; color: var(--muted); border-radius: 8px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px; }
 </style>
 </head>

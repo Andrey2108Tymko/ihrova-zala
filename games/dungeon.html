@@ -2,11 +2,11 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Підземелля</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
   .hud { display: flex; gap: 18px; font-size: 15px; flex-wrap: wrap; justify-content: center; }
   .hud b { color: var(--gold); }
   .hpbar { width: 120px; height: 10px; background: #3a1a22; border-radius: 99px; overflow: hidden; display: inline-block; vertical-align: middle; }
@@ -14,6 +14,10 @@
   canvas { border-radius: 8px; background: #07080f; }
   #log { width: min(96vw, 900px); height: 76px; font-size: 13px; color: var(--muted); line-height: 1.45; overflow: hidden; }
   #log div:last-child { color: var(--text); }
+  html.land body { gap: 4px; }
+  html.land .hud { font-size: 13px; gap: 10px; }
+  html.land .hpbar { width: 70px; }
+  html.land #log { height: 38px; font-size: 12px; line-height: 1.5; display: flex; flex-direction: column; justify-content: flex-end; }
 </style>
 </head>
 <body>
@@ -45,7 +49,7 @@ const MON = [
 const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
 let T;
 let VW = MW, VH = MH, camX = 0, camY = 0;
-function resize() { const aw = innerWidth - 16, ah = innerHeight - (IS_TOUCH ? 200 : 150) - TouchPad.height(); T = Math.max(Math.floor(Math.min(aw / MW, ah / MH)), IS_TOUCH ? 24 : 12); VW = Math.min(MW, Math.floor(aw / T)); VH = Math.min(MH, Math.floor(ah / T)); const d = devicePixelRatio || 1; cv.width = VW * T * d; cv.height = VH * T * d; cv.style.width = VW * T + 'px'; cv.style.height = VH * T + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); draw(); }
+function resize() { const land = isLand(), aw = innerWidth - 16 - 2 * TouchPad.side(), ah = innerHeight - (land ? 84 : IS_TOUCH ? 150 : 150) - TouchPad.height(); T = Math.max(Math.floor(Math.min(aw / MW, ah / MH)), IS_TOUCH ? 24 : 12); VW = Math.min(MW, Math.floor(aw / T)); VH = Math.min(MH, Math.floor(ah / T)); const d = devicePixelRatio || 1; cv.width = VW * T * d; cv.height = VH * T * d; cv.style.width = VW * T + 'px'; cv.style.height = VH * T + 'px'; $('log').style.width = land ? VW * T + 'px' : ''; ctx.setTransform(d, 0, 0, d, 0, 0); draw(); }
 addEventListener('resize', resize);
 
 let map, seen, vis, mons, items, P, depth, stairs, alive = false, logs = [];
