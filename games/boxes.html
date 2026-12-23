@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ящики</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .hud { display: flex; gap: 22px; font-size: 17px; margin-bottom: 12px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  .hud b { color: var(--gold); }
+  .hud .btn { font-size: 14px; padding: 6px 14px; }
+</style>
+</head>
+<body>
+<div class="hud"><span>Рівень <b id="lv">1</b></span><span>Ходи <b id="mv">0</b></span><span id="bestEl"></span>
+  <button class="btn ghost" id="undo">↶ Скасувати</button><button class="btn ghost" id="restart">⟲ Заново</button><button class="btn ghost" id="lvls">Рівні</button></div>
+<canvas id="c"></canvas>
+<div class="overlay" id="menu">
+  <h1>Ящики</h1>
+  <p>Ти комірник. Розштовхай усі ящики на позначені місця. Ящики можна лише штовхати, тягнути не можна, тож не заганяй їх у кут. Пройдені рівні зберігаються.</p>
+  <div class="levels" id="levels"></div>
+  <div class="hint touch-only">Хрестовина або свайп — ходити · ↶ — скасувати хід · ⟲ — заново</div>
+  <div class="hint kb-only">Стрілки / <kbd>WASD</kbd> — ходити · <kbd>Z</kbd> / <kbd>Backspace</kbd> — скасувати хід · <kbd>R</kbd> — заново</div>
+</div>
+<div class="overlay hidden" id="win">
+  <h1>Готово!</h1>
+  <p id="winmsg"></p>
+  <div class="row"><button class="btn ghost" id="toMenu">До рівнів</button><button class="btn" id="next">Наступний</button></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>TouchPad.add({ left: { dpad: true, repeat: 200 }, center: [{ label: '⟲', code: 'KeyR', small: true }], right: [{ label: '↶', code: 'KeyZ' }] });</script>
+<script>
+const LEVELS = [
+`#######
+#     #
+# @$ .#
+#     #
+#######`,
+`######
+#.   #
+#.$$ #
+## @ #
+ #   #
+ #####`,
+`########
+#      #
+# $  $ #
+#. @  .#
+########`,
+`  ####
+###  #
+# $  #
+# .$.#
+#  @ #
+######`,
+`######
+#    #
+# #$ #
+# .*@#
+# #$ #
+#   .#
+######`,
+` #####
+ #   ###
+ # $   #
+##.##$ #
+#  .@  #
+#      #
+########`,
+`  #####
+  #   #
+###$# #
+#  .  ##
+# $.$  #
+## .#@ #
+ #     #
+ #######`,
+`#######
+#.   .#
+#  $  #
+# $@$ #
+#  $  #
+#.   .#
+#######`,
+`#########
+#   #   #
+# $ . $ #
+#  #@#  #
+# . $ . #
+#   #   #
+#########`,
+` #######
+ #  .  #
+## $#$ #
+#.  @  #
+#  $#$ #
+###.  .#
+  ######`,
+` ########
+ #  #   #
+ # $  $ #
+## #..  #
+#   ..# #
+# $  $  #
+#  @#   #
+#########`,
+`  ######
+  #    #
+### ## #
+# $ $  #
+#  ..# #
+## # $ #
+ #.  @ #
+ #######`,
+];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+let save = Store.get('boxes', { unlocked: 1, best: {} });
+let lvl = 0, w, h, walls, goals, boxes, pl, moves, hist, S, won = false, face = [0, 1];
+
+function showMenu() {
+  $('win').classList.add('hidden');
+  const box = $('levels'); box.innerHTML = '';
+  LEVELS.forEach((_, i) => {
+    const b = document.createElement('button'); b.textContent = i + 1;
+    b.disabled = i + 1 > save.unlocked; if (save.best[i]) { b.classList.add('done'); b.title = `Найкращий результат: ${save.best[i]} ходів`; }
+    b.onclick = () => load(i); box.appendChild(b);
+  });
+  $('menu').classList.remove('hidden');
+}
+function load(i) {
+  lvl = i; won = false;
+  const rows = LEVELS[i].split('\n'); h = rows.length; w = Math.max(...rows.map(r => r.length));
+  walls = new Set(); goals = new Set(); boxes = new Set();
+  rows.forEach((r, y) => [...r].forEach((c, x) => {
+    const k = y * w + x;
+    if (c === '#') walls.add(k);
+    if ('.*+'.includes(c)) goals.add(k);
+    if ('$*'.includes(c)) boxes.add(k);
+    if ('@+'.includes(c)) pl = k;
+  }));
+  moves = 0; hist = [];
+  $('menu').classList.add('hidden'); $('win').classList.add('hidden'); resize(); hud();
+}
+function hud() { $('lv').textContent = lvl + 1; $('mv').textContent = moves; $('bestEl').innerHTML = save.best[lvl] ? `Рекорд <b>${save.best[lvl]}</b>` : ''; }
+function resize() {
+  if (!w) return;
+  S = Math.floor(Math.min((innerWidth - 32) / w, (innerHeight - 120 - TouchPad.height()) / h, 64));
+  const d = devicePixelRatio || 1; cv.width = w * S * d; cv.height = h * S * d; cv.style.width = w * S + 'px'; cv.style.height = h * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener('resize', resize);
+
+function step(dx, dy) {
+  if (won || !$('menu').classList.contains('hidden')) return;
+  face = [dx, dy];
+  const d = dy * w + dx, n = pl + d;
+  if (walls.has(n)) return;
+  let pushed = false;
+  if (boxes.has(n)) {
+    const n2 = n + d; if (walls.has(n2) || boxes.has(n2)) return;
+    boxes.delete(n); boxes.add(n2); pushed = true;
+  }
+  hist.push({ pl, from: pushed ? n : null, to: pushed ? n + d : null });
+  pl = n; moves++; hud();
+  Sound.beep(pushed ? 220 : 440, .04, pushed ? 'square' : 'triangle', .03);
+  if (pushed && goals.has(n + d)) Sound.beep(880, .08, 'triangle', .04);
+  if ([...boxes].every(b => goals.has(b))) finish();
+}
+function undo() {
+  if (won || !hist.length) return;
+  const hs = hist.pop(); pl = hs.pl; if (hs.from !== null) { boxes.delete(hs.to); boxes.add(hs.from); } moves--; hud();
+}
+function finish() {
+  won = true; Sound.chord([523, 659, 784, 1046]);
+  save = Store.get('boxes', { unlocked: 1, best: {} });
+  const prev = save.best[lvl];
+  if (!prev || moves < prev) save.best[lvl] = moves;
+  save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, lvl + 2));
+  save.label = `Пройдено ${Object.keys(save.best).length} з ${LEVELS.length}`;
+  Store.set('boxes', save);
+  setTimeout(() => {
+    $('winmsg').innerHTML = `Рівень ${lvl + 1} пройдено за <b>${moves}</b> ходів${prev && moves < prev ? ' — новий рекорд!' : prev ? ` (рекорд ${prev})` : ''}` + (lvl === LEVELS.length - 1 ? '<br>Усі рівні пройдено!' : '');
+    $('next').style.display = lvl < LEVELS.length - 1 ? '' : 'none';
+    $('win').classList.remove('hidden');
+  }, 350);
+}
+addEventListener('keydown', e => {
+  const m = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] }[e.code];
+  if (m) { e.preventDefault(); step(...m); }
+  else if (e.code === 'KeyZ' || e.code === 'Backspace') { e.preventDefault(); undo(); }
+  else if (e.code === 'KeyR') load(lvl);
+  else if (e.code === 'Escape') showMenu();
+});
+let tx, ty;
+cv.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+cv.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return; Math.abs(dx) > Math.abs(dy) ? step(Math.sign(dx), 0) : step(0, Math.sign(dy)); });
+$('undo').onclick = undo; $('restart').onclick = () => load(lvl); $('lvls').onclick = showMenu;
+$('next').onclick = () => load(lvl + 1); $('toMenu').onclick = showMenu;
+
+function inside() { // клітинки підлоги, досяжні від гравця (щоб не фарбувати порожнечу зовні)
+  const seen = new Set([pl]), st = [pl];
+  while (st.length) { const k = st.pop(); for (const d of [1, -1, w, -w]) { const n = k + d; const x = n % w; if (n < 0 || n >= w * h || walls.has(n) || seen.has(n) || Math.abs(x - k % w) > 1) continue; seen.add(n); st.push(n); } }
+  return seen;
+}
+function draw(t) {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!walls) return;
+  const floor = inside(); boxes.forEach(b => floor.add(b));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x, px = x * S, py = y * S;
+    if (walls.has(k)) { ctx.fillStyle = '#3d4680'; ctx.fillRect(px, py, S, S); ctx.fillStyle = '#4b559a'; ctx.fillRect(px, py, S, S * .18); ctx.strokeStyle = '#2b3263'; ctx.strokeRect(px + .5, py + .5, S - 1, S - 1); }
+    else if (floor.has(k)) { ctx.fillStyle = (x + y) % 2 ? '#1a1f45' : '#1d234c'; ctx.fillRect(px, py, S, S); }
+    if (goals.has(k)) { ctx.strokeStyle = '#ffd25e'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(px + S / 2, py + S / 2, S * .2, 0, 7); ctx.stroke(); }
+  }
+  boxes.forEach(k => {
+    const px = (k % w) * S, py = Math.floor(k / w) * S, on = goals.has(k), p = S * .1;
+    ctx.fillStyle = on ? '#4fd18b' : '#c98a4b'; ctx.beginPath(); ctx.roundRect(px + p, py + p, S - p * 2, S - p * 2, 6); ctx.fill();
+    ctx.strokeStyle = on ? '#2a8a58' : '#8a5a2b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(px + p * 2, py + p * 2); ctx.lineTo(px + S - p * 2, py + S - p * 2); ctx.moveTo(px + S - p * 2, py + p * 2); ctx.lineTo(px + p * 2, py + S - p * 2); ctx.stroke();
+  });
+  const px = (pl % w) * S + S / 2, py = Math.floor(pl / w) * S + S / 2 + Math.sin(t * 5) * 1.5;
+  ctx.fillStyle = '#6aa8ff'; ctx.beginPath(); ctx.arc(px, py, S * .34, 0, 7); ctx.fill();
+  ctx.fillStyle = '#fff'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(px + face[0] * S * .12 + (face[1] ? s : 0) * S * .12, py + face[1] * S * .12 + (face[0] ? s : 0) * S * .12 - S * .04, S * .07, 0, 7); ctx.fill(); }
+}
+function loop(now) { draw(now / 1000); requestAnimationFrame(loop); }
+showMenu(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>

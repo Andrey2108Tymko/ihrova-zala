@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Підземелля</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  .hud { display: flex; gap: 18px; font-size: 15px; flex-wrap: wrap; justify-content: center; }
+  .hud b { color: var(--gold); }
+  .hpbar { width: 120px; height: 10px; background: #3a1a22; border-radius: 99px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  .hpbar div { height: 100%; background: var(--bad); }
+  canvas { border-radius: 8px; background: #07080f; }
+  #log { width: min(96vw, 900px); height: 76px; font-size: 13px; color: var(--muted); line-height: 1.45; overflow: hidden; }
+  #log div:last-child { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="hud"><span>Поверх <b id="dp">1</b></span><span>❤️ <span class="hpbar"><div id="hpb"></div></span> <b id="hp"></b></span><span>⚔️ <b id="atk"></b></span><span>🛡️ <b id="def"></b></span><span>Рів. <b id="lvl"></b> (<span id="xp"></span>)</span><span>💰 <b id="gold"></b></span><span>🧪 <b id="pot"></b></span></div>
+<canvas id="c"></canvas>
+<div id="log"></div>
+<div class="overlay" id="menu">
+  <h1>Підземелля</h1>
+  <p id="mmsg">Спускайся все глибше й глибше. З кожним поверхом монстри стають сильнішими, а скарби — ціннішими. На кожному новому поверсі гра зберігається: якщо закрити вкладку, можна продовжити з того самого місця.</p>
+  <div class="row"><button class="btn" id="cont" style="display:none"></button><button class="btn" id="newg">Новий похід</button></div>
+  <div class="hint touch-only">Хрестовина — ходити й атакувати · 🧪 — зілля · ⏳ — пропустити хід · ⬇ — спуститися сходами</div>
+  <div class="hint kb-only">Стрілки / <kbd>WASD</kbd> — ходити й атакувати (просто йди на монстра) · <kbd>Q</kbd> — випити зілля · <kbd>Пробіл</kbd> — пропустити хід · <kbd>Enter</kbd> / <kbd>></kbd> — спуститися сходами</div>
+  <div class="hint" id="rec"></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>TouchPad.add({ left: { dpad: true, repeat: 180 }, center: [{ label: '⏳', code: 'Space', small: true }], right: [{ label: '🧪', code: 'KeyQ' }, { label: '⬇', code: 'Enter' }] });</script>
+<script>
+const MW = 46, MH = 26;
+const MON = [
+  { n: 'Щур', g: '🐀', hp: 6, atk: 3, xp: 3, min: 1 },
+  { n: 'Кажан', g: '🦇', hp: 5, atk: 4, xp: 4, min: 1 },
+  { n: 'Гоблін', g: '👺', hp: 12, atk: 5, xp: 7, min: 2 },
+  { n: 'Змія', g: '🐍', hp: 14, atk: 7, xp: 9, min: 3 },
+  { n: 'Орк', g: '👹', hp: 24, atk: 8, xp: 14, min: 4 },
+  { n: 'Скелет', g: '💀', hp: 30, atk: 10, xp: 18, min: 5 },
+  { n: 'Огр', g: '🦍', hp: 48, atk: 13, xp: 30, min: 7 },
+  { n: 'Дракон', g: '🐉', hp: 90, atk: 18, xp: 70, min: 9 },
+];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+let T;
+let VW = MW, VH = MH, camX = 0, camY = 0;
+function resize() { const aw = innerWidth - 16, ah = innerHeight - (IS_TOUCH ? 200 : 150) - TouchPad.height(); T = Math.max(Math.floor(Math.min(aw / MW, ah / MH)), IS_TOUCH ? 24 : 12); VW = Math.min(MW, Math.floor(aw / T)); VH = Math.min(MH, Math.floor(ah / T)); const d = devicePixelRatio || 1; cv.width = VW * T * d; cv.height = VH * T * d; cv.style.width = VW * T + 'px'; cv.style.height = VH * T + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); draw(); }
+addEventListener('resize', resize);
+
+let map, seen, vis, mons, items, P, depth, stairs, alive = false, logs = [];
+const rnd = n => Math.floor(Math.random() * n), rr = (a, b) => a + rnd(b - a + 1);
+function log(m) { logs.push(m); if (logs.length > 4) logs.shift(); $('log').innerHTML = logs.map(l => `<div>${l}</div>`).join(''); }
+
+function genFloor() {
+  map = Array.from({ length: MH }, () => Array(MW).fill(1)); seen = Array.from({ length: MH }, () => Array(MW).fill(false));
+  const rooms = [];
+  for (let tries = 0; tries < 200 && rooms.length < 10; tries++) {
+    const w = rr(5, 10), h = rr(4, 7), x = rr(1, MW - w - 2), y = rr(1, MH - h - 2);
+    if (rooms.some(r => x < r.x + r.w + 1 && x + w + 1 > r.x && y < r.y + r.h + 1 && y + h + 1 > r.y)) continue;
+    rooms.push({ x, y, w, h, cx: x + (w >> 1), cy: y + (h >> 1) });
+    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) map[j][i] = 0;
+  }
+  for (let i = 1; i < rooms.length; i++) {
+    const a = rooms[i - 1], b = rooms[i];
+    if (Math.random() < .5) { hline(a.cx, b.cx, a.cy); vline(a.cy, b.cy, b.cx); } else { vline(a.cy, b.cy, a.cx); hline(a.cx, b.cx, b.cy); }
+  }
+  mons = []; items = [];
+  const free = r => { for (let k = 0; k < 50; k++) { const x = rr(r.x, r.x + r.w - 1), y = rr(r.y, r.y + r.h - 1); if (!occupied(x, y)) return [x, y]; } return null; };
+  const first = rooms[0]; P.x = first.cx; P.y = first.cy;
+  const last = rooms[rooms.length - 1]; stairs = [last.cx, last.cy];
+  rooms.forEach((r, i) => {
+    if (i === 0) return;
+    const n = rnd(2 + Math.min(3, depth >> 1)) + (depth > 2 ? 1 : 0);
+    for (let k = 0; k < n; k++) { const p = free(r); if (p) mons.push(makeMon(p)); }
+    if (Math.random() < .55) { const p = free(r); if (p) items.push({ x: p[0], y: p[1], k: '$' }); }
+    if (Math.random() < .3) { const p = free(r); if (p) items.push({ x: p[0], y: p[1], k: '!' }); }
+    if (Math.random() < .1 + depth * .01) { const p = free(r); if (p) items.push({ x: p[0], y: p[1], k: Math.random() < .5 ? '/' : '[' }); }
+  });
+}
+function hline(x1, x2, y) { for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) map[y][x] = 0; }
+function vline(y1, y2, x) { for (let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++) map[y][x] = 0; }
+const occupied = (x, y) => (P.x === x && P.y === y) || mons.some(m => m.x === x && m.y === y) || items.some(i => i.x === x && i.y === y) || (stairs && stairs[0] === x && stairs[1] === y);
+function makeMon([x, y]) {
+  const pool = MON.filter(m => m.min <= depth), weights = pool.map(m => 1 + (depth - m.min < 3 ? 2 : 0));
+  let r = Math.random() * weights.reduce((a, b) => a + b, 0), t = pool[0];
+  for (let i = 0; i < pool.length; i++) { r -= weights[i]; if (r <= 0) { t = pool[i]; break; } }
+  const k = 1 + (depth - t.min) * .12;
+  return { x, y, ...t, hp: Math.round(t.hp * k), max: Math.round(t.hp * k), atk: Math.round(t.atk * k), awake: false };
+}
+function fov() {
+  vis = Array.from({ length: MH }, () => Array(MW).fill(false));
+  const R = 7;
+  for (let a = 0; a < 360; a += 1.5) {
+    const dx = Math.cos(a * Math.PI / 180), dy = Math.sin(a * Math.PI / 180);
+    let x = P.x + .5, y = P.y + .5;
+    for (let i = 0; i <= R; i++) {
+      const cx = Math.floor(x), cy = Math.floor(y); if (cx < 0 || cy < 0 || cx >= MW || cy >= MH) break;
+      vis[cy][cx] = true; seen[cy][cx] = true; if (map[cy][cx]) break; x += dx; y += dy;
+    }
+  }
+}
+function newRun() {
+  P = { x: 0, y: 0, hp: 30, max: 30, atk: 5, def: 1, lvl: 1, xp: 0, next: 20, gold: 0, pot: 1 };
+  depth = 1; logs = []; startFloor(); log('Спуск у підземелля. Щасти!');
+}
+function startFloor() {
+  genFloor(); fov(); alive = true; checkpoint(); hud(); $('menu').classList.add('hidden'); draw();
+}
+function checkpoint() { Store.update('dungeon', d => { d.run = { P: { ...P }, depth }; }); }
+function hud() {
+  $('dp').textContent = depth; $('hp').textContent = `${P.hp}/${P.max}`; $('hpb').style.width = P.hp / P.max * 100 + '%';
+  $('atk').textContent = P.atk; $('def').textContent = P.def; $('lvl').textContent = P.lvl; $('xp').textContent = `${P.xp}/${P.next}`; $('gold').textContent = P.gold; $('pot').textContent = P.pot;
+}
+const dmg = (a, d) => Math.max(1, a - d + rr(-1, 2));
+function act(dx, dy) {
+  if (!alive) return;
+  const nx = P.x + dx, ny = P.y + dy;
+  if (dx || dy) {
+    const m = mons.find(m => m.x === nx && m.y === ny);
+    if (m) {
+      const d = dmg(P.atk, 0); m.hp -= d; m.awake = true; Sound.beep(300, .05, 'square', .04);
+      if (m.hp <= 0) { log(`Переможено: ${m.n} (+${m.xp} досвіду)`); mons = mons.filter(x => x !== m); gainXp(m.xp); }
+      else log(`Удар по ворогу: ${m.n}, шкода ${d}`);
+    } else if (!map[ny][nx]) {
+      P.x = nx; P.y = ny; pickup();
+    } else return;
+  }
+  monsters(); fov(); hud(); draw();
+}
+function pickup() {
+  const it = items.find(i => i.x === P.x && i.y === P.y); if (!it) { if (stairs[0] === P.x && stairs[1] === P.y) log('Тут сходи вниз. Натисни Enter, щоб спуститися.'); return; }
+  items = items.filter(i => i !== it);
+  if (it.k === '$') { const g = rr(3, 8) * depth; P.gold += g; log(`Знайдено ${g} золота`); Sound.beep(1200, .06, 'triangle', .04); }
+  if (it.k === '!') { P.pot++; log('Знайдено зілля лікування'); Sound.beep(900, .06, 'triangle', .04); }
+  if (it.k === '/') { P.atk += 2; log('Знайдено кращий меч! Атака +2'); Sound.chord([660, 880]); }
+  if (it.k === '[') { P.def += 1; log('Знайдено обладунок! Захист +1'); Sound.chord([660, 880]); }
+}
+function gainXp(x) {
+  P.xp += x;
+  while (P.xp >= P.next) { P.xp -= P.next; P.lvl++; P.next = Math.round(P.next * 1.5); P.max += 8; P.hp = P.max; P.atk += 1; if (P.lvl % 2 === 0) P.def += 1; log(`⭐ Новий рівень: ${P.lvl}! Здоров’я відновлено.`); Sound.chord([523, 659, 784]); }
+}
+function los(x0, y0, x1, y1) { const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); for (let i = 1; i < n; i++) { const x = Math.round(x0 + (x1 - x0) * i / n), y = Math.round(y0 + (y1 - y0) * i / n); if (map[y][x]) return false; } return true; }
+function monsters() {
+  for (const m of mons) {
+    const dist = Math.max(Math.abs(m.x - P.x), Math.abs(m.y - P.y));
+    if (!m.awake && dist <= 6 && los(m.x, m.y, P.x, P.y)) m.awake = true;
+    if (!m.awake) continue;
+    if (dist === 1 && (m.x === P.x || m.y === P.y)) {
+      const d = dmg(m.atk, P.def); P.hp -= d; log(`${m.n} кусає тебе: −${d}`); Sound.beep(150, .06, 'sawtooth', .04);
+      if (P.hp <= 0) return die(m);
+      continue;
+    }
+    const opts = [[Math.sign(P.x - m.x), 0], [0, Math.sign(P.y - m.y)]].filter(([a, b]) => a || b);
+    if (Math.abs(P.y - m.y) > Math.abs(P.x - m.x)) opts.reverse();
+    for (const [a, b] of opts) { const x = m.x + a, y = m.y + b; if (!map[y][x] && !(x === P.x && y === P.y) && !mons.some(o => o.x === x && o.y === y)) { m.x = x; m.y = y; break; } }
+  }
+}
+function die(m) {
+  alive = false; P.hp = 0; hud(); Sound.beep(80, .6, 'sawtooth', .07);
+  Store.record('dungeon', 'bestDepth', depth); Store.record('dungeon', 'bestGold', P.gold);
+  Store.update('dungeon', d => { delete d.run; });
+  const d = Store.get('dungeon'); Store.setLabel('dungeon', `Найглибше: поверх ${d.bestDepth}`);
+  log(`☠️ ${m.n} здолав тебе на поверсі ${depth}.`);
+  setTimeout(() => { $('mmsg').innerHTML = `☠️ Тебе здолав монстр «${m.n}» на поверсі <b>${depth}</b>.<br>Рівень ${P.lvl}, зібрано золота: ${P.gold}.`; menu(); }, 900);
+}
+function descend() {
+  if (!alive || stairs[0] !== P.x || stairs[1] !== P.y) return;
+  depth++; P.hp = Math.min(P.max, P.hp + Math.round(P.max * .25));
+  log(`Спуск на поверх ${depth}…`); Sound.chord([392, 330, 262]);
+  Store.record('dungeon', 'bestDepth', depth); Store.setLabel('dungeon', `Найглибше: поверх ${Store.get('dungeon').bestDepth}`);
+  startFloor();
+}
+function drink() {
+  if (!alive) return;
+  if (!P.pot) { log('Зілля немає!'); return; }
+  P.pot--; const h = Math.min(P.max - P.hp, 15 + depth * 2); P.hp += h; log(`Зілля випито: +${h} здоров’я`); Sound.beep(700, .15, 'sine', .05);
+  monsters(); hud(); draw();
+}
+addEventListener('keydown', e => {
+  if (!$('menu').classList.contains('hidden')) return;
+  const mv = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] }[e.code];
+  if (mv) { e.preventDefault(); act(...mv); }
+  else if (e.code === 'Space') { e.preventDefault(); act(0, 0); }
+  else if (e.code === 'KeyQ') drink();
+  else if (e.code === 'Enter' || e.key === '>' || e.code === 'Period') descend();
+});
+
+function draw() {
+  if (!map || !T) return;
+  ctx.fillStyle = '#07080f'; ctx.fillRect(0, 0, VW * T, VH * T);
+  camX = Math.max(0, Math.min(MW - VW, P.x - (VW >> 1))); camY = Math.max(0, Math.min(MH - VH, P.y - (VH >> 1)));
+  ctx.save(); ctx.translate(-camX * T, -camY * T);
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    if (!seen[y][x]) continue;
+    const v = vis[y][x];
+    if (map[y][x]) { const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => map[y + b] && map[y + b][x + a] === 0); if (!near) continue; ctx.fillStyle = v ? '#4a4f78' : '#24273d'; }
+    else ctx.fillStyle = v ? '#1f2238' : '#12131f';
+    ctx.fillRect(x * T, y * T, T, T);
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `${T * .8}px system-ui, "Apple Color Emoji", "Segoe UI Emoji"`;
+  if (seen[stairs[1]][stairs[0]]) { ctx.fillStyle = '#ffd25e'; ctx.font = `700 ${T * .9}px system-ui`; ctx.fillText('▼', (stairs[0] + .5) * T, (stairs[1] + .55) * T); ctx.font = `${T * .8}px system-ui, "Apple Color Emoji", "Segoe UI Emoji"`; }
+  const IG = { '$': '💰', '!': '🧪', '/': '🗡️', '[': '🛡️' };
+  for (const i of items) if (seen[i.y][i.x]) ctx.fillText(IG[i.k], (i.x + .5) * T, (i.y + .55) * T);
+  for (const m of mons) if (vis[m.y][m.x]) {
+    ctx.fillText(m.g, (m.x + .5) * T, (m.y + .55) * T);
+    if (m.hp < m.max) { ctx.fillStyle = '#000'; ctx.fillRect(m.x * T + 2, m.y * T, T - 4, 3); ctx.fillStyle = '#ff5d6c'; ctx.fillRect(m.x * T + 2, m.y * T, (T - 4) * m.hp / m.max, 3); }
+  }
+  if (P) ctx.fillText(alive ? '🧙' : '🪦', (P.x + .5) * T, (P.y + .55) * T);
+  ctx.restore();
+}
+function menu() {
+  const d = Store.get('dungeon');
+  $('rec').textContent = d.bestDepth ? `Рекорд: поверх ${d.bestDepth} · найбільше золота: ${d.bestGold || 0}` : '';
+  if (d.run) { $('cont').style.display = ''; $('cont').textContent = `Продовжити (поверх ${d.run.depth})`; } else $('cont').style.display = 'none';
+  $('menu').classList.remove('hidden');
+}
+$('newg').onclick = () => { $('mmsg').textContent = $('mmsg').textContent; newRun(); };
+$('cont').onclick = () => { const d = Store.get('dungeon'); P = { ...d.run.P }; depth = d.run.depth; logs = []; startFloor(); log(`Похід триває з поверху ${depth}.`); };
+resize(); menu();
+</script>
+</body>
+</html>

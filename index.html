@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ігрова зала</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="theme-color" content="#0b0d1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ігри">
+<style>
+  :root { --bg: #0b0d1a; --panel: #151935; --panel2: #1c2146; --text: #e8ecff; --muted: #9aa3c7; --line: #252b57; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 48px 16px 18px; text-align: center; }
+  h1 { margin: 0; font-size: clamp(36px, 7vw, 64px); letter-spacing: 1px; background: linear-gradient(90deg, #7cf, #c8f, #fc7); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  header p { color: var(--muted); margin: 10px 0 0; }
+  nav { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 10px 16px 0; position: sticky; top: 0; background: linear-gradient(var(--bg) 75%, transparent); z-index: 5; padding-bottom: 14px; }
+  nav button { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); padding: 7px 14px; border-radius: 999px; cursor: pointer; }
+  nav button.on { background: #2b3375; border-color: #5c6ad6; }
+  main { max-width: 1160px; margin: 0 auto; padding: 0 16px 60px; }
+  section h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 2px; color: var(--muted); margin: 30px 0 12px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  a.card { display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; position: relative; overflow: hidden; transition: transform .15s, border-color .15s, background .15s; min-height: 160px; }
+  a.card:hover { transform: translateY(-3px); border-color: var(--c); background: var(--panel2); }
+  a.card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--c); }
+  .ic { font-size: 40px; line-height: 1; }
+  .name { font-size: 20px; font-weight: 700; }
+  .desc { font-size: 14px; color: var(--muted); line-height: 1.45; flex: 1; }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #222859; color: #b9c1ea; }
+  #phone { margin: 14px auto 0; max-width: 560px; background: #13284a; border: 1px solid #2c5490; border-radius: 12px; padding: 10px 14px; font-size: 15px; display: none; }
+  #phone b { color: #8fd0ff; user-select: all; }
+  .tag.on { background: #134a3a; color: #7ff0c0; }
+  .prog { font-size: 13px; color: #ffd25e; min-height: 17px; }
+  #who { margin-top: 12px; font-size: 15px; color: var(--muted); display: none; }
+  #who b { color: var(--text); } #who button { font: inherit; font-size: 13px; color: #8fd0ff; background: none; border: 1px solid #2c5490; border-radius: 999px; padding: 3px 10px; cursor: pointer; margin-left: 6px; }
+  #prof { position: fixed; inset: 0; background: rgba(8,10,22,.9); z-index: 50; display: none; align-items: center; justify-content: center; padding: 16px; }
+  #prof .box { background: var(--panel); border: 1px solid #3a4486; border-radius: 18px; padding: 22px; max-width: 440px; width: 100%; text-align: center; }
+  #prof h2 { margin: 0 0 8px; font-size: 26px; } #prof p { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 6px 0; }
+  #prof .list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+  #prof .pb { font: inherit; font-size: 17px; font-weight: 700; color: var(--text); background: var(--panel2); border: 1px solid #3a4486; border-radius: 12px; padding: 11px; cursor: pointer; }
+  #prof .pb small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  #prof .pb.main { background: linear-gradient(90deg, #6aa8ff, #b07cff); border: 0; }
+  #prof input { font: inherit; font-size: 17px; padding: 10px 12px; border-radius: 12px; border: 1px solid #3a4486; background: #0f1330; color: #fff; width: 100%; margin-bottom: 8px; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 0 16px 40px; }
+  footer button { font: inherit; font-size: 12px; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; cursor: pointer; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ігрова зала</h1>
+  <p id="tagline">18 ігор, усе працює без інтернету. Прогрес і рекорди зберігаються в браузері та на Mac.</p>
+  <div id="phone"></div>
+  <div id="who"></div>
+</header>
+<div id="prof"><div class="box" id="profBox"></div></div>
+<nav id="nav"></nav>
+<main id="main"></main>
+<footer>
+  <div id="summary"></div>
+  <button id="reset">Скинути весь прогрес</button>
+</footer>
+<script src="games/sync.js"></script>
+<script>
+const CATS = [
+  { name: 'Аркади', games: [
+    { id: 'drift', ic: '🚀', name: 'Зоряний дрейф', c: '#6aa8ff', desc: 'Космічний шутер: розбивай астероїди, збирай кристали й бонуси, переживи якомога більше хвиль.', tags: ['рекорд'] },
+    { id: 'snake', ic: '🐍', name: 'Змійка', c: '#4fd18b', desc: 'Їж фрукти й рости. З кожним фруктом змійка рухається швидше. Золоте яблуко дає 5 очок.', tags: ['рекорд'] },
+    { id: 'runner', ic: '🏃', name: 'Неоновий біг', c: '#ff6ad5', desc: 'Нескінченний біг неоновим містом. Є подвійний стрибок, а під дронами можна пригнутися.', tags: ['рекорд'] },
+    { id: 'tanks', ic: '🪖', name: 'Танкова дуель', c: '#ff6b6b', desc: 'Двоє гравців за однією клавіатурою або онлайн. Снаряди відскакують від стін. Матч триває до 5 перемог.', tags: ['на двох'], online: true },
+  ]},
+  { name: 'Платформери', games: [
+    { id: 'platformer', ic: '🍄', name: 'Стриб-скок', c: '#ffcf4a', desc: 'Шість рівнів: шипи, вороги, батути й монети. Добіжи до прапорця!', tags: ['6 рівнів', 'збереження'] },
+  ]},
+  { name: 'Головоломки', games: [
+    { id: 'match3', ic: '💎', name: 'Самоцвіти', c: '#c58bff', desc: 'Три в ряд із каменями-блискавками. За обмежену кількість ходів треба набрати потрібну кількість очок.', tags: ['20 рівнів', 'збереження'] },
+    { id: 'blocks', ic: '🧱', name: 'Блокопад', c: '#4fd1d9', desc: 'Складай фігури, що падають, і збирай повні лінії. Швидкість зростає з кожним рівнем.', tags: ['рекорд'] },
+    { id: 'mines', ic: '💣', name: 'Сапер', c: '#9aa3c7', desc: 'Знайди всі міни за цифрами-підказками. Три рівні складності, перший хід завжди безпечний.', tags: ['найкращий час'] },
+    { id: 'boxes', ic: '📦', name: 'Ящики', c: '#c98a4b', desc: 'Розштовхай ящики по місцях. Тягнути їх не можна, тож кожен хід доводиться обмірковувати.', tags: ['12 рівнів', 'збереження'] },
+    { id: 'memory', ic: '🃏', name: 'Пари', c: '#ff9f43', desc: 'Перевертай картки й запам’ятовуй, де яка. Знайди всі пари за найменшу кількість ходів.', tags: ['4 розміри'] },
+  ]},
+  { name: 'Стратегії', games: [
+    { id: 'towers', ic: '🏰', name: 'Оборона', c: '#4fd18b', desc: 'Баштовий захист: три види веж, покращення, боси. На кожній карті 12 хвиль.', tags: ['4 карти', 'збереження'] },
+    { id: 'clicker', ic: '⛏️', name: 'Шахта', c: '#ffd25e', desc: 'Копай золото, наймай шахтарів і будуй бури. Шахта працює, навіть коли гру закрито.', tags: ['автозбереження'] },
+  ]},
+  { name: 'Настільні', games: [
+    { id: 'connect4', ic: '🔴', name: 'Чотири в ряд', c: '#ff5d6c', desc: 'Кидай фішки в колонки й вишикуй чотири в ряд. Можна грати проти ШІ трьох рівнів або вдвох.', tags: ['ШІ', 'на двох'], online: true },
+    { id: 'reversi', ic: '⚫', name: 'Реверсі', c: '#e8ecff', desc: 'Оточуй фішки суперника, щоб перевернути їх на свій бік. Проти ШІ або вдвох.', tags: ['ШІ', 'на двох'], online: true },
+    { id: 'battleship', ic: '🚢', name: 'Морський бій', c: '#5cb8ff', desc: 'Знайди й потопи весь флот суперника. Грай проти комп’ютера або онлайн з іншого телефона.', tags: ['ШІ'], online: true },
+  ]},
+  { name: 'Спорт', games: [
+    { id: 'pong', ic: '🏓', name: 'Пінг-понг', c: '#ff6b9d', desc: 'Класичний теніс ракетками, до 7 очок. Проти ШІ або вдвох: за однією клавіатурою чи онлайн.', tags: ['ШІ', 'на двох'], online: true },
+    { id: 'golf', ic: '⛳', name: 'Міні-гольф', c: '#3fae5a', desc: 'Дев’ять лунок із піском, водою та стінами. Удар робиться відтягуванням, як із рогатки.', tags: ['9 лунок', 'збереження'] },
+  ]},
+  { name: 'Пригоди', games: [
+    { id: 'dungeon', ic: '🧙', name: 'Підземелля', c: '#b07cff', desc: 'Покроковий рогалик: поверхи створюються випадково, є монстри, зілля, зброя та прокачування героя.', tags: ['збереження на поверсі'] },
+  ]},
+];
+const progress = id => { try { const d = JSON.parse(localStorage.getItem('arcade:' + id)); return d && d.label || ''; } catch (e) { return ''; } };
+let filter = 'Усі';
+try { filter = localStorage.getItem('arcade-hub-filter') || 'Усі'; } catch (e) {}
+if (!['Усі', '🌐 Онлайн', ...CATS.map(c => c.name)].includes(filter)) filter = 'Усі';
+function render() {
+  const nav = document.getElementById('nav'); nav.innerHTML = '';
+  ['Усі', '🌐 Онлайн', ...CATS.map(c => c.name)].forEach(n => {
+    const b = document.createElement('button'); b.textContent = n; b.className = n === filter ? 'on' : '';
+    b.onclick = () => { filter = n; try { localStorage.setItem('arcade-hub-filter', n); } catch (e) {} render(); };
+    nav.appendChild(b);
+  });
+  const main = document.getElementById('main'); main.innerHTML = '';
+  let played = 0;
+  for (const cat of CATS) {
+    cat.games.forEach(g => { if (progress(g.id)) played++; });
+    const onlineOnly = filter === '🌐 Онлайн';
+    if (filter !== 'Усі' && !onlineOnly && filter !== cat.name) continue;
+    const list = onlineOnly ? cat.games.filter(g => g.online) : cat.games;
+    if (!list.length) continue;
+    const sec = document.createElement('section');
+    sec.innerHTML = `<h2>${cat.name}</h2><div class="grid">${list.map(g => `
+      <a class="card" href="games/${g.id}.html" style="--c:${g.c}">
+        <div class="ic">${g.ic}</div><div class="name">${g.name}</div><div class="desc">${g.desc}</div>
+        <div class="tags">${g.online ? '<span class="tag on">🌐 онлайн</span>' : ''}${g.tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>
+        <div class="prog">${progress(g.id)}</div>
+      </a>`).join('')}</div>`;
+    main.appendChild(sec);
+  }
+  const total = CATS.reduce((a, c) => a + c.games.length, 0);
+  document.getElementById('summary').textContent = played ? `Зіграно ігор: ${played} з ${total}` : '';
+}
+document.getElementById('reset').onclick = () => {
+  if (!confirm('Видалити всі рекорди, пройдені рівні та збереження в усіх іграх?')) return;
+  try { Object.keys(localStorage).filter(k => k.startsWith('arcade:')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  Sync.changed(); render();
+};
+addEventListener('pageshow', render);
+if (SITE_STATIC) document.getElementById('tagline').innerHTML = '18 ігор. Додай на початковий екран — і грай навіть без інтернету.<br>Прогрес зберігається на цьому телефоні.';
+if (Sync.on) fetch('/api/info').then(r => r.json()).then(d => {
+  if (!d.urls || !d.urls.length) return;
+  const el = document.getElementById('phone'); el.style.display = 'block';
+  el.innerHTML = '📱 На телефоні в тому самому Wi‑Fi відкрий: ' + d.urls.map(u => `<b>${u}</b>`).join(' або ');
+}).catch(() => {});
+// ---------- профілі гравців: прогрес зберігається ще й на Mac ----------
+const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const when = ts => ts ? new Date(ts).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+const gamesWord = n => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'гра' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'гри' : 'ігор'}`;
+function showWho() {
+  const el = document.getElementById('who'); if (!Sync.on) return;
+  el.style.display = 'block';
+  el.innerHTML = Sync.profile ? `👤 Грає: <b>${esc(Sync.profile)}</b> · прогрес зберігається на Mac <button id="chg">змінити</button>` : `<button id="chg">👤 Обрати гравця</button>`;
+  document.getElementById('chg').onclick = openProfiles;
+}
+function closeProf() { document.getElementById('prof').style.display = 'none'; }
+async function openProfiles() {
+  const wrap = document.getElementById('prof'), box = document.getElementById('profBox');
+  wrap.style.display = 'flex'; box.innerHTML = '<p>Завантаження…</p>';
+  let list = []; try { list = await Sync.list(); } catch (e) { box.innerHTML = '<p>Немає зв’язку із сервером на Mac.</p><div class="list"><button class="pb" onclick="closeProf()">Закрити</button></div>'; return; }
+  box.innerHTML = `<h2>Хто грає?</h2><p>Прогрес зберігається на Mac під твоїм ім’ям — він не загубиться, навіть якщо зміниться адреса чи телефон.</p>
+    <div class="list">${list.map((p, i) => `<button class="pb" data-i="${i}">${esc(p.name)}<small>${gamesWord(p.games)} · ${when(p.ts)}</small></button>`).join('')}</div>
+    <input id="newName" maxlength="40" placeholder="Нове ім’я"><button class="pb main" id="mk">${list.length ? 'Створити нового гравця' : 'Почати'}</button>
+    ${Sync.profile ? '<div class="list"><button class="pb" onclick="closeProf()">Скасувати</button></div>' : ''}`;
+  box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => choose(list[+b.dataset.i].name));
+  box.querySelector('#mk').onclick = () => { const n = box.querySelector('#newName').value.trim(); if (!n) return box.querySelector('#newName').focus(); if (list.some(p => p.name === n)) return choose(n); choose(n); };
+}
+async function choose(name) {
+  const box = document.getElementById('profBox');
+  let srv; try { srv = await Sync.load(name); } catch (e) { srv = { data: {} }; }
+  const local = Sync.dump(), ln = Object.keys(local).length, sn = Object.keys(srv.data || {}).length;
+  const done = () => { Sync.profile = name; closeProf(); showWho(); render(); };
+  if (!sn) { Sync.profile = name; Sync.ts = Date.now(); await Sync.push(); return done(); }
+  if (!ln || JSON.stringify(local) === JSON.stringify(srv.data)) { Sync.apply(srv.data, srv.ts); return done(); }
+  box.innerHTML = `<h2>Який прогрес залишити?</h2>
+    <p>На Mac для <b>${esc(name)}</b> збережено: ${gamesWord(sn)} (${when(srv.ts)}).</p><p>У цьому браузері зараз: ${gamesWord(ln)}.</p>
+    <div class="list"><button class="pb main" id="useSrv">Взяти збережений на Mac<small>прогрес у цьому браузері заміниться</small></button>
+    <button class="pb" id="useLoc">Залишити цей<small>і записати його на Mac замість старого</small></button></div>`;
+  box.querySelector('#useSrv').onclick = () => { Sync.apply(srv.data, srv.ts); done(); };
+  box.querySelector('#useLoc').onclick = async () => { Sync.profile = name; Sync.ts = Date.now(); await Sync.push(); done(); };
+}
+async function pullNewer() {
+  if (!Sync.on || !Sync.profile) return;
+  try { const srv = await Sync.load(Sync.profile); if (srv.ts > Sync.ts && Object.keys(srv.data || {}).length) { Sync.apply(srv.data, srv.ts); render(); } else if (Sync.ts > srv.ts) Sync.push(); } catch (e) {}
+}
+if (Sync.on) { showWho(); if (!Sync.profile) openProfiles(); else pullNewer(); }
+render();
+</script>
+</body>
+</html>

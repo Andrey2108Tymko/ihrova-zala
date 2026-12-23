@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Блокопад</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 22px; }
+  canvas { background: #0f1330; border-radius: 10px; box-shadow: 0 0 0 2px #262c5c; }
+  .side { display: flex; flex-direction: column; gap: 14px; min-width: 130px; }
+  .box { background: var(--panel); border-radius: 12px; padding: 12px 14px; }
+  .box small { color: var(--muted); display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+  .box b { font-size: 22px; }
+  @media (max-width: 599px) {
+    body { flex-direction: column; justify-content: flex-start; padding-top: 10px; gap: 8px; }
+    .side { flex-direction: row; flex-wrap: wrap; justify-content: center; min-width: 0; gap: 6px; order: -1; }
+    .box { padding: 5px 10px; } .box b { font-size: 16px; } .box small { font-size: 10px; }
+    #nx { width: 60px; height: 40px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="side">
+  <div class="box"><small>Наступна</small><canvas id="nx" width="120" height="80" style="background:none;box-shadow:none"></canvas></div>
+  <div class="box"><small>Очки</small><b id="sc">0</b></div>
+  <div class="box"><small>Лінії</small><b id="ln">0</b></div>
+  <div class="box"><small>Рівень</small><b id="lv">1</b></div>
+  <div class="box"><small>Рекорд</small><b id="bs">0</b></div>
+</div>
+<div class="overlay" id="ov">
+  <h1>Блокопад</h1>
+  <p id="msg">Складай фігури, що падають, так, щоб заповнювати горизонтальні лінії. Повна лінія зникає. Що вищий рівень, то швидше падають фігури.</p>
+  <div class="row"><button class="btn" id="go">Почати</button></div>
+  <div class="hint touch-only">◀ ▶ — зсув · ⟳ — поворот · ▼ — прискорити · ⤓ — скинути</div>
+  <div class="hint kb-only"><kbd>←</kbd><kbd>→</kbd> — зсув · <kbd>↑</kbd> / <kbd>X</kbd> — поворот · <kbd>Z</kbd> — поворот назад · <kbd>↓</kbd> — прискорити · <kbd>Пробіл</kbd> — скинути · <kbd>P</kbd> — пауза</div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>TouchPad.add({ left: [{ label: '◀', code: 'ArrowLeft', repeat: 120 }, { label: '▶', code: 'ArrowRight', repeat: 120 }], center: [{ label: '▼', code: 'ArrowDown', repeat: 60, small: true }], right: [{ label: '⟳', code: 'ArrowUp' }, { label: '⤓', code: 'Space' }] });</script>
+<script>
+const COLS = 10, ROWS = 20;
+const SHAPES = [
+  [[1, 1, 1, 1]], [[1, 1], [1, 1]], [[0, 1, 0], [1, 1, 1]], [[1, 0, 0], [1, 1, 1]], [[0, 0, 1], [1, 1, 1]], [[0, 1, 1], [1, 1, 0]], [[1, 1, 0], [0, 1, 1]],
+];
+const COLORS = ['#4fd1d9', '#ffd25e', '#c58bff', '#5c8dff', '#ff9f43', '#4fd18b', '#ff5d6c'];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), nx = document.getElementById('nx').getContext('2d'), $ = id => document.getElementById(id);
+let B;
+function resize() { const narrow = innerWidth < 600; B = Math.floor(narrow ? Math.min((innerHeight - 110 - TouchPad.height()) / ROWS, (innerWidth - 24) / COLS) : Math.min((innerHeight - 40) / ROWS, (innerWidth - 220) / COLS)); const d = devicePixelRatio || 1; cv.width = COLS * B * d; cv.height = ROWS * B * d; cv.style.width = COLS * B + 'px'; cv.style.height = ROWS * B + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener('resize', resize); resize();
+
+let board, cur, next, bag = [], score, lines, level, dropT, running = false, paused = false, flash = [];
+let best = Store.get('blocks').best || 0; $('bs').textContent = best;
+
+function fromBag() { if (!bag.length) { bag = [0, 1, 2, 3, 4, 5, 6]; for (let i = 6; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; } } return bag.pop(); }
+function piece(k) { const m = SHAPES[k].map(r => [...r]); return { k, m, x: Math.floor((COLS - m[0].length) / 2), y: k === 0 ? -1 : 0 }; }
+function start() {
+  board = Array.from({ length: ROWS }, () => Array(COLS).fill(-1)); bag = [];
+  score = 0; lines = 0; level = 1; dropT = 0; cur = piece(fromBag()); next = piece(fromBag());
+  running = true; paused = false; $('ov').classList.add('hidden'); hud();
+}
+function hud() { $('sc').textContent = score; $('ln').textContent = lines; $('lv').textContent = level; drawNext(); }
+function fits(m, px, py) {
+  for (let y = 0; y < m.length; y++) for (let x = 0; x < m[y].length; x++) if (m[y][x]) {
+    const bx = px + x, by = py + y;
+    if (bx < 0 || bx >= COLS || by >= ROWS) return false;
+    if (by >= 0 && board[by][bx] >= 0) return false;
+  }
+  return true;
+}
+const rot = (m, dir) => dir > 0 ? m[0].map((_, i) => m.map(r => r[i]).reverse()) : m[0].map((_, i) => m.map(r => r[r.length - 1 - i]));
+function rotate(dir) {
+  const m = rot(cur.m, dir);
+  for (const dx of [0, -1, 1, -2, 2]) for (const dy of [0, -1]) if (fits(m, cur.x + dx, cur.y + dy)) { cur.m = m; cur.x += dx; cur.y += dy; Sound.beep(500, .03, 'triangle', .03); return; }
+}
+function lock() {
+  let over = false;
+  cur.m.forEach((r, y) => r.forEach((v, x) => { if (v) { if (cur.y + y < 0) over = true; else board[cur.y + y][cur.x + x] = cur.k; } }));
+  if (over) return gameOver();
+  const full = []; for (let y = 0; y < ROWS; y++) if (board[y].every(v => v >= 0)) full.push(y);
+  if (full.length) {
+    for (const y of full) { board.splice(y, 1); board.unshift(Array(COLS).fill(-1)); }
+    flash = full.map(y => ({ y, t: .25 }));
+    score += [0, 100, 300, 500, 800][full.length] * level; lines += full.length;
+    level = Math.floor(lines / 10) + 1;
+    Sound.chord(full.length === 4 ? [523, 659, 784, 1046] : [660, 880].slice(0, Math.min(2, full.length)));
+  } else Sound.beep(200, .04, 'square', .03);
+  cur = next; next = piece(fromBag());
+  if (!fits(cur.m, cur.x, cur.y)) return gameOver();
+  hud();
+}
+function gameOver() {
+  running = false; Sound.beep(100, .5, 'sawtooth', .06);
+  const isNew = Store.record('blocks', 'best', score); best = Store.get('blocks').best; $('bs').textContent = best;
+  Store.setLabel('blocks', `Рекорд: ${best}`);
+  $('msg').innerHTML = `Очки: <b>${score}</b> · лінії: ${lines} · рівень ${level}${isNew && score ? '<br>Новий рекорд!' : ''}`;
+  $('go').textContent = 'Ще раз'; $('ov').classList.remove('hidden');
+}
+function softDrop() { if (fits(cur.m, cur.x, cur.y + 1)) { cur.y++; score += 1; } else lock(); dropT = 0; hud(); }
+function hardDrop() { let n = 0; while (fits(cur.m, cur.x, cur.y + 1)) { cur.y++; n++; } score += n * 2; lock(); dropT = 0; }
+addEventListener('keydown', e => {
+  if (!running) { if (e.code === 'Enter') start(); return; }
+  if (e.code === 'KeyP') { paused = !paused; return; }
+  if (paused) return;
+  switch (e.code) {
+    case 'ArrowLeft': case 'KeyA': if (fits(cur.m, cur.x - 1, cur.y)) cur.x--; break;
+    case 'ArrowRight': case 'KeyD': if (fits(cur.m, cur.x + 1, cur.y)) cur.x++; break;
+    case 'ArrowDown': case 'KeyS': softDrop(); break;
+    case 'ArrowUp': case 'KeyX': case 'KeyW': rotate(1); break;
+    case 'KeyZ': rotate(-1); break;
+    case 'Space': hardDrop(); break;
+    default: return;
+  }
+  e.preventDefault();
+});
+function cell(c, x, y, color, s = B, alpha = 1) {
+  c.globalAlpha = alpha; c.fillStyle = color; c.fillRect(x + 1, y + 1, s - 2, s - 2);
+  c.fillStyle = 'rgba(255,255,255,.25)'; c.fillRect(x + 1, y + 1, s - 2, s * .2);
+  c.fillStyle = 'rgba(0,0,0,.2)'; c.fillRect(x + 1, y + s * .8, s - 2, s * .2 - 1); c.globalAlpha = 1;
+}
+function drawNext() {
+  nx.clearRect(0, 0, 120, 80); const m = next.m, s = 22, ox = (120 - m[0].length * s) / 2, oy = (80 - m.length * s) / 2;
+  m.forEach((r, y) => r.forEach((v, x) => v && cell(nx, ox + x * s, oy + y * s, COLORS[next.k], s)));
+}
+function draw(dt) {
+  ctx.fillStyle = '#0f1330'; ctx.fillRect(0, 0, COLS * B, ROWS * B);
+  ctx.strokeStyle = '#161b40'; ctx.lineWidth = 1;
+  for (let x = 1; x < COLS; x++) { ctx.beginPath(); ctx.moveTo(x * B, 0); ctx.lineTo(x * B, ROWS * B); ctx.stroke(); }
+  if (!board) return;
+  board.forEach((r, y) => r.forEach((v, x) => v >= 0 && cell(ctx, x * B, y * B, COLORS[v])));
+  for (const f of flash) { f.t -= dt; ctx.fillStyle = `rgba(255,255,255,${Math.max(0, f.t * 3)})`; ctx.fillRect(0, f.y * B, COLS * B, B); }
+  flash = flash.filter(f => f.t > 0);
+  if (running) {
+    let gy = cur.y; while (fits(cur.m, cur.x, gy + 1)) gy++;
+    cur.m.forEach((r, y) => r.forEach((v, x) => { if (v) { cell(ctx, (cur.x + x) * B, (gy + y) * B, COLORS[cur.k], B, .18); if (cur.y + y >= 0) cell(ctx, (cur.x + x) * B, (cur.y + y) * B, COLORS[cur.k]); } }));
+  }
+  if (paused) { ctx.fillStyle = 'rgba(8,10,22,.7)'; ctx.fillRect(0, 0, COLS * B, ROWS * B); ctx.fillStyle = '#fff'; ctx.font = '700 26px system-ui'; ctx.textAlign = 'center'; ctx.fillText('Пауза', COLS * B / 2, ROWS * B / 2); }
+}
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (running && !paused) { dropT += dt; const speed = Math.max(.06, .8 * Math.pow(.85, level - 1)); if (dropT >= speed) { dropT = 0; if (fits(cur.m, cur.x, cur.y + 1)) cur.y++; else lock(); } }
+  draw(dt); requestAnimationFrame(loop);
+}
+$('go').onclick = start;
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Чотири в ряд</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  .top { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .top .btn { font-size: 14px; padding: 7px 14px; }
+  .top .btn.on { outline: 2px solid var(--accent); }
+  #status { font-size: 20px; font-weight: 600; min-height: 28px; }
+  canvas { cursor: pointer; }
+  #score { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="top" id="modes"></div>
+<div id="status"></div>
+<canvas id="c"></canvas>
+<div id="score"></div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script src="net.js"></script>
+<script>
+const C = 7, R = 6;
+const MODES = [
+  { id: 'easy', name: 'Проти ШІ: легко', ai: 2 },
+  { id: 'mid', name: 'Проти ШІ: середньо', ai: 4 },
+  { id: 'hard', name: 'Проти ШІ: складно', ai: 7 },
+  { id: 'pvp', name: 'Двоє за одним екраном', ai: 0 },
+  { id: 'online', name: '🌐 Онлайн удвох', ai: 0, online: true },
+];
+const COL = ['', '#ff5d6c', '#ffd25e'], NAMES = ['', 'Червоні', 'Жовті'];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+let S, board, turn, over, mode = MODES[1], hoverC = -1, drop = null, winLine = null, thinking = false;
+let net = null, me = 1, firstTurn = 1, remoteQ = [];
+function resize() { S = Math.floor(Math.min((innerWidth - 24) / C, (innerHeight - 190) / (R + 1), 90)); const d = devicePixelRatio || 1; cv.width = C * S * d; cv.height = (R + 1) * S * d; cv.style.width = C * S + 'px'; cv.style.height = (R + 1) * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener('resize', resize); resize();
+MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = m.name; b.onclick = () => pickMode(m); b.dataset.id = m.id; $('modes').appendChild(b); });
+
+function pickMode(m) {
+  if (net) { net.close(); net = null; }
+  mode = m; firstTurn = 1;
+  if (m.online) {
+    newGame(); $('status').textContent = 'Чекаємо на суперника…';
+    Net.lobby('connect4', {
+      onStart(conn, role) {
+        net = conn; me = role === 'host' ? 1 : 2; firstTurn = 1;
+        conn.on('move', msg => remoteQ.push(msg.c));
+        conn.on('new', () => { firstTurn = 3 - firstTurn; newGame(); });
+        newGame();
+      },
+      onCancel() { pickMode(MODES[1]); },
+    });
+  } else newGame();
+}
+Net.onLeft = () => pickMode(MODES[1]);
+function newGame() {
+  board = Array.from({ length: R }, () => Array(C).fill(0)); turn = mode.online ? firstTurn : 1; remoteQ = []; over = false; winLine = null; drop = null; thinking = false;
+  [...$('modes').children].forEach(b => b.classList.toggle('on', b.dataset.id === mode.id));
+  status(); scoreLine();
+}
+function status() {
+  if (over) return;
+  if (mode.online) { $('status').innerHTML = !net ? 'Чекаємо на суперника…' : turn === me ? `<span style="color:${COL[me]}">Твій хід</span>` : `<span style="color:${COL[3 - me]}">Хід суперника…</span>`; return; }
+  $('status').innerHTML = mode.ai ? (turn === 1 ? '<span style="color:#ff5d6c">Твій хід</span>' : '<span style="color:#ffd25e">Комп’ютер думає…</span>') : `Ходять <span style="color:${COL[turn]}">${NAMES[turn]}</span>`;
+}
+function scoreLine() { const d = Store.get('connect4'); $('score').textContent = `Перемоги над ШІ: легко ${d.easy || 0} · середньо ${d.mid || 0} · складно ${d.hard || 0}${d.loss ? ` · поразок ${d.loss}` : ''}${d.onW || d.onL ? ` · онлайн ${d.onW || 0}:${d.onL || 0}` : ''}`; }
+const rowFor = (b, c) => { for (let r = R - 1; r >= 0; r--) if (!b[r][c]) return r; return -1; };
+function lineAt(b, r, c) {
+  const p = b[r][c];
+  for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    const cells = [[r, c]];
+    for (const s of [1, -1]) { let rr = r + dr * s, cc = c + dc * s; while (rr >= 0 && rr < R && cc >= 0 && cc < C && b[rr][cc] === p) { cells.push([rr, cc]); rr += dr * s; cc += dc * s; } }
+    if (cells.length >= 4) return cells;
+  }
+  return null;
+}
+function play(c) {
+  if (over || drop || c < 0 || c >= C) return;
+  const r = rowFor(board, c); if (r < 0) return;
+  drop = { c, r, y: -.5, p: turn, v: 0 };
+}
+function landed() {
+  const { r, c, p } = drop; board[r][c] = p; drop = null; Sound.beep(p === 1 ? 330 : 260, .08, 'triangle', .05);
+  const line = lineAt(board, r, c);
+  if (line) return finish(p, line);
+  if (board[0].every(v => v)) return finish(0);
+  turn = 3 - turn; status();
+  if (mode.ai && turn === 2) { thinking = true; setTimeout(aiMove, 250); }
+}
+function finish(p, line) {
+  over = true; winLine = line;
+  if (!p) { $('status').textContent = 'Нічия!'; }
+  else if (mode.online) {
+    const won = p === me; $('status').innerHTML = won ? '🎉 Перемога!' : 'Суперник переміг';
+    Store.update('connect4', d => { d[won ? 'onW' : 'onL'] = (d[won ? 'onW' : 'onL'] || 0) + 1; });
+    won ? Sound.chord([523, 659, 784, 1046]) : Sound.beep(150, .4, 'sawtooth', .05);
+  }
+  else if (mode.ai) {
+    if (p === 1) { $('status').innerHTML = '🎉 Перемога!'; Store.update('connect4', d => d[mode.id] = (d[mode.id] || 0) + 1); Sound.chord([523, 659, 784, 1046]); }
+    else { $('status').innerHTML = 'Комп’ютер переміг'; Store.update('connect4', d => d.loss = (d.loss || 0) + 1); Sound.beep(150, .4, 'sawtooth', .05); }
+    const d = Store.get('connect4'); Store.setLabel('connect4', `Перемоги над ШІ: ${(d.easy || 0) + (d.mid || 0) + (d.hard || 0)}`);
+  } else { $('status').innerHTML = `Перемогли <span style="color:${COL[p]}">${NAMES[p]}</span>!`; Sound.chord([523, 659, 784]); }
+  $('status').innerHTML += ' <a href="#" id="re" style="color:var(--accent);font-size:16px">Ще партію</a>'; $('re').onclick = e => { e.preventDefault(); if (net) { net.send({ t: 'new' }); firstTurn = 3 - firstTurn; } newGame(); };
+  scoreLine();
+}
+// ШІ: мінімакс з альфа-бета відсіканням
+const ORDER = [3, 2, 4, 1, 5, 0, 6];
+function evalWindow(w, p) { const me = w.filter(v => v === p).length, op = w.filter(v => v === 3 - p).length, em = 4 - me - op; if (me === 4) return 1000; if (me === 3 && em === 1) return 6; if (me === 2 && em === 2) return 2; if (op === 3 && em === 1) return -5; return 0; }
+function score(b, p) {
+  let s = 0; for (let r = 0; r < R; r++) if (b[r][3] === p) s += 3;
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    const er = r + dr * 3, ec = c + dc * 3; if (er < 0 || er >= R || ec < 0 || ec >= C) continue;
+    s += evalWindow([0, 1, 2, 3].map(i => b[r + dr * i][c + dc * i]), p);
+  }
+  return s;
+}
+function minimax(b, depth, a, bt, maxing) {
+  const moves = ORDER.filter(c => !b[0][c]);
+  if (!moves.length) return [0, null];
+  if (depth === 0) return [score(b, 2), null];
+  let bestC = moves[0];
+  if (maxing) {
+    let v = -Infinity;
+    for (const c of moves) { const r = rowFor(b, c); b[r][c] = 2; const val = lineAt(b, r, c) ? 100000 + depth : minimax(b, depth - 1, a, bt, false)[0]; b[r][c] = 0; if (val > v) { v = val; bestC = c; } a = Math.max(a, v); if (a >= bt) break; }
+    return [v, bestC];
+  } else {
+    let v = Infinity;
+    for (const c of moves) { const r = rowFor(b, c); b[r][c] = 1; const val = lineAt(b, r, c) ? -100000 - depth : minimax(b, depth - 1, a, bt, true)[0]; b[r][c] = 0; if (val < v) { v = val; bestC = c; } bt = Math.min(bt, v); if (a >= bt) break; }
+    return [v, bestC];
+  }
+}
+function aiMove() {
+  if (over) return;
+  let c;
+  if (mode.ai <= 2 && Math.random() < .25) { const m = ORDER.filter(x => !board[0][x]); c = m[Math.floor(Math.random() * m.length)]; }
+  else c = minimax(board.map(r => [...r]), mode.ai, -Infinity, Infinity, true)[1];
+  thinking = false; play(c);
+}
+const colAt = e => { const r = cv.getBoundingClientRect(); return Math.floor((e.clientX - r.left) / S); };
+cv.addEventListener('mousemove', e => hoverC = colAt(e));
+cv.addEventListener('mouseleave', () => hoverC = -1);
+function humanPlay(c) {
+  if (thinking || (mode.ai && turn === 2) || drop) return;
+  if (mode.online) { if (!net || turn !== me || over || c < 0 || c >= C || rowFor(board, c) < 0) return; net.send({ t: 'move', c }); }
+  play(c);
+}
+cv.addEventListener('click', e => humanPlay(colAt(e)));
+addEventListener('keydown', e => { const n = +e.key; if (n >= 1 && n <= 7) humanPlay(n - 1); });
+
+function disc(x, y, p, r = S * .4) { ctx.fillStyle = COL[p]; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.arc(x - r * .25, y - r * .25, r * .35, 0, 7); ctx.fill(); }
+function draw(dt, t) {
+  if (mode.online && remoteQ.length && !drop && !over && turn !== me) play(remoteQ.shift());
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!over && !drop && hoverC >= 0 && hoverC < C && !(mode.ai && turn === 2) && !(mode.online && turn !== me)) { ctx.globalAlpha = .6; disc((hoverC + .5) * S, S / 2, turn); ctx.globalAlpha = 1; }
+  if (drop) { drop.v += dt * 40; drop.y += drop.v * dt; if (drop.y >= drop.r + 1) { drop.y = drop.r + 1; landed(); } else disc((drop.c + .5) * S, (drop.y + .5) * S, drop.p); }
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (board[r][c]) disc((c + .5) * S, (r + 1.5) * S, board[r][c]);
+  ctx.fillStyle = '#2d4fc9'; ctx.beginPath(); ctx.roundRect(0, S, C * S, R * S, 14);
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) { ctx.moveTo((c + .5) * S + S * .4, (r + 1.5) * S); ctx.arc((c + .5) * S, (r + 1.5) * S, S * .4, 0, Math.PI * 2, true); }
+  ctx.fill('evenodd');
+  if (winLine) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 4 + Math.sin(t * 8) * 2; for (const [r, c] of winLine) { ctx.beginPath(); ctx.arc((c + .5) * S, (r + 1.5) * S, S * .4, 0, 7); ctx.stroke(); } }
+}
+let last = performance.now();
+function loop(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; draw(dt, now / 1000); requestAnimationFrame(loop); }
+newGame(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>

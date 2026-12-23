@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Морський бій</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 14px 10px 70px; gap: 10px; }
+  .top { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .top .btn { font-size: 14px; padding: 7px 14px; }
+  .top .btn.on { outline: 2px solid var(--accent); }
+  #status { font-size: 19px; font-weight: 600; text-align: center; min-height: 26px; }
+  .boards { display: flex; gap: 24px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+  .bwrap { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .bwrap h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }
+  .board { display: grid; grid-template-columns: repeat(10, 1fr); grid-template-rows: repeat(10, 1fr); gap: 2px; background: #1b3a66; padding: 3px; border-radius: 8px; width: var(--w); aspect-ratio: 1; }
+  .board.big { --w: min(92vw, 440px); }
+  .board.small { --w: min(60vw, 260px); }
+  .board.active { box-shadow: 0 0 0 3px var(--gold); }
+  .c { background: #24508c; border-radius: 2px; position: relative; display: flex; align-items: center; justify-content: center; font-size: calc(var(--w) / 16); }
+  .board.target .c.free { cursor: crosshair; }
+  .board.target .c.free:hover { background: #2f63a8; }
+  .c.ship { background: #9aa3c7; }
+  .c.miss::after { content: ""; width: 22%; height: 22%; border-radius: 50%; background: #9fc3ff; }
+  .c.hit { background: #ff9f43; }
+  .c.hit::after { content: "✕"; color: #3a1500; font-weight: 900; }
+  .c.sunk { background: #c2364a; }
+  .c.sunk::after { content: "✕"; color: #fff; font-weight: 900; }
+  .ctl { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #score { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="top" id="modes"></div>
+<div id="status"></div>
+<div class="boards">
+  <div class="bwrap" id="enemyWrap"><h3>Поле суперника</h3><div class="board big target" id="enemy"></div></div>
+  <div class="bwrap"><h3 id="myTitle">Твій флот</h3><div class="board big" id="mine"></div></div>
+</div>
+<div class="ctl" id="ctl"></div>
+<div id="score"></div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script src="net.js"></script>
+<script>
+const N = 10, FLEET = [4, 3, 3, 2, 2, 2, 1, 1, 1, 1];
+const MODES = [{ id: 'ai', name: 'Проти комп’ютера' }, { id: 'online', name: '🌐 Онлайн удвох', online: true }];
+const $ = id => document.getElementById(id);
+let mode = MODES[0], phase, myShips, myGrid, enemyGrid, aiShips, myTurn, meReady, oppReady, net = null, iStartNext = true, aiMem, myHits, oppHits;
+// myGrid[y][x]: 0 порожньо, 1 корабель, 2 промах, 3 влучання, 4 потоплено — що суперник зробив на моєму полі
+// enemyGrid[y][x]: 0 невідомо, 2 промах, 3 влучання, 4 потоплено
+
+MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = m.name; b.dataset.id = m.id; b.onclick = () => pickMode(m); $('modes').appendChild(b); });
+function buildBoard(el, onClick) {
+  el.innerHTML = '';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const c = document.createElement('div'); c.className = 'c'; if (onClick) c.onclick = () => onClick(x, y); el.appendChild(c); }
+}
+buildBoard($('enemy'), (x, y) => shoot(x, y)); buildBoard($('mine'));
+
+function randomFleet() {
+  while (true) {
+    const g = Array.from({ length: N }, () => Array(N).fill(0)), ships = []; let ok = true;
+    for (const len of FLEET) {
+      let placed = false;
+      for (let t = 0; t < 300 && !placed; t++) {
+        const hor = Math.random() < .5, x = Math.floor(Math.random() * (hor ? N - len + 1 : N)), y = Math.floor(Math.random() * (hor ? N : N - len + 1));
+        const cells = Array.from({ length: len }, (_, i) => hor ? [x + i, y] : [x, y + i]);
+        if (cells.every(([cx, cy]) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const a = cx + dx, b = cy + dy; if (a >= 0 && b >= 0 && a < N && b < N && g[b][a]) return false; } return true; })) {
+          cells.forEach(([cx, cy]) => g[cy][cx] = 1); ships.push({ cells, hits: 0 }); placed = true;
+        }
+      }
+      if (!placed) { ok = false; break; }
+    }
+    if (ok) return ships;
+  }
+}
+const around = cells => { const s = new Set(); for (const [x, y] of cells) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < N && b < N) s.add(a + ',' + b); } cells.forEach(([x, y]) => s.delete(x + ',' + y)); return [...s].map(k => k.split(',').map(Number)); };
+
+function pickMode(m) {
+  if (net) { net.close(); net = null; }
+  mode = m; iStartNext = true;
+  [...$('modes').children].forEach(b => b.classList.toggle('on', b.dataset.id === m.id));
+  newGame();
+  if (m.online) Net.lobby('battleship', {
+    onStart(conn, role) {
+      net = conn; iStartNext = role === 'host';
+      conn.on('ready', () => { oppReady = true; maybeBegin(); render(); });
+      conn.on('shot', m => incoming(m.x, m.y));
+      conn.on('res', m => result(m));
+      conn.on('new', () => { iStartNext = !iStartNext; newGame(); });
+      newGame();
+    },
+    onCancel() { pickMode(MODES[0]); },
+  });
+}
+Net.onLeft = () => pickMode(MODES[0]);
+
+function newGame() {
+  phase = 'place'; meReady = false; oppReady = false; myHits = 0; oppHits = 0;
+  myShips = randomFleet(); myGrid = Array.from({ length: N }, () => Array(N).fill(0));
+  myShips.forEach(s => s.cells.forEach(([x, y]) => myGrid[y][x] = 1));
+  enemyGrid = Array.from({ length: N }, () => Array(N).fill(0));
+  aiShips = null; aiMem = { targets: [], tried: new Set() };
+  render(); scoreLine();
+}
+function ready() {
+  if (phase !== 'place') return;
+  meReady = true;
+  if (mode.online) { if (!net) return; net.send({ t: 'ready' }); maybeBegin(); }
+  else { aiShips = randomFleet(); oppReady = true; maybeBegin(); }
+  render();
+}
+function maybeBegin() { if (meReady && oppReady && phase === 'place') { phase = 'battle'; myTurn = iStartNext; Sound.chord([392, 523, 659]); render(); if (!mode.online && !myTurn) setTimeout(aiShoot, 700); } }
+
+// мій постріл
+function shoot(x, y) {
+  if (phase !== 'battle' || !myTurn || enemyGrid[y][x]) return;
+  if (mode.online) { myTurn = false; enemyGrid[y][x] = 1; /* чекаємо відповіді */ net.send({ t: 'shot', x, y }); render(); return; }
+  result(defend(aiShips, null, x, y));
+}
+// перевірка пострілу по флоту (своєму — для онлайну, комп’ютерному — офлайн)
+function defend(ships, grid, x, y) {
+  const ship = ships.find(s => s.cells.some(([cx, cy]) => cx === x && cy === y));
+  if (!ship) { if (grid) grid[y][x] = 2; return { x, y, hit: false }; }
+  ship.hits++;
+  const sunk = ship.hits === ship.cells.length;
+  if (grid) { grid[y][x] = 3; if (sunk) ship.cells.forEach(([a, b]) => grid[b][a] = 4); }
+  return { x, y, hit: true, sunk: sunk ? ship.cells : null, win: ships.every(s => s.hits === s.cells.length) };
+}
+function result(r) {
+  enemyGrid[r.y][r.x] = r.hit ? 3 : 2;
+  if (r.sunk) { r.sunk.forEach(([a, b]) => enemyGrid[b][a] = 4); around(r.sunk).forEach(([a, b]) => { if (!enemyGrid[b][a]) enemyGrid[b][a] = 2; }); Sound.beep(110, .35, 'sawtooth', .06); }
+  else Sound.beep(r.hit ? 220 : 700, r.hit ? .15 : .06, r.hit ? 'square' : 'sine', .05);
+  if (r.hit) myHits++;
+  if (r.win) return end(true);
+  myTurn = r.hit; render();
+  if (!mode.online && !myTurn) setTimeout(aiShoot, 650);
+}
+// постріл по мені
+function incoming(x, y) {
+  if (phase !== 'battle') return;
+  const r = defend(myShips, myGrid, x, y);
+  if (r.sunk) around(r.sunk).forEach(([a, b]) => { if (!myGrid[b][a]) myGrid[b][a] = 2; });
+  if (r.hit) oppHits++;
+  Sound.beep(r.hit ? 160 : 500, .1, r.hit ? 'sawtooth' : 'sine', .04);
+  if (net) net.send({ t: 'res', ...r });
+  if (r.win) return end(false);
+  myTurn = !r.hit; render();
+  return r;
+}
+function aiShoot() {
+  if (phase !== 'battle' || myTurn) return;
+  const free = (x, y) => x >= 0 && y >= 0 && x < N && y < N && !aiMem.tried.has(x + ',' + y);
+  let pick = null;
+  while (aiMem.targets.length && !pick) { const [x, y] = aiMem.targets.shift(); if (free(x, y)) pick = [x, y]; }
+  if (!pick) { const opts = []; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (free(x, y) && (x + y) % 2 === 0) opts.push([x, y]); if (!opts.length) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (free(x, y)) opts.push([x, y]); pick = opts[Math.floor(Math.random() * opts.length)]; }
+  const [x, y] = pick; aiMem.tried.add(x + ',' + y);
+  const r = incoming(x, y);
+  if (!r) return;
+  if (r.sunk) { aiMem.targets = []; around(r.sunk).forEach(([a, b]) => aiMem.tried.add(a + ',' + b)); }
+  else if (r.hit) {
+    const hits = []; for (let yy = 0; yy < N; yy++) for (let xx = 0; xx < N; xx++) if (myGrid[yy][xx] === 3) hits.push([xx, yy]);
+    if (hits.length >= 2) { const hor = hits[0][1] === hits[1][1]; const line = hits.filter(h => hor ? h[1] === y : h[0] === x); const xs = line.map(h => hor ? h[0] : h[1]), lo = Math.min(...xs), hi = Math.max(...xs); aiMem.targets = hor ? [[lo - 1, y], [hi + 1, y]] : [[x, lo - 1], [x, hi + 1]]; }
+    else aiMem.targets = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]].sort(() => Math.random() - .5);
+  }
+  if (!myTurn && phase === 'battle') setTimeout(aiShoot, 650);
+}
+function end(won) {
+  phase = 'over'; render();
+  if (won) Sound.chord([523, 659, 784, 1046]); else Sound.beep(100, .6, 'sawtooth', .07);
+  Store.update('battleship', d => { const k = (mode.online ? 'on' : 'ai') + (won ? 'W' : 'L'); d[k] = (d[k] || 0) + 1; });
+  const d = Store.get('battleship'); Store.setLabel('battleship', `Перемоги: над ШІ ${d.aiW || 0}` + (d.onW || d.onL ? `, онлайн ${d.onW || 0}:${d.onL || 0}` : ''));
+  if (!won && aiShips) aiShips.forEach(s => s.cells.forEach(([x, y]) => { if (!enemyGrid[y][x]) enemyGrid[y][x] = 5; }));
+  $('status').innerHTML = won ? '🎉 Перемога! Увесь флот суперника на дні.' : '💥 Твій флот потоплено.';
+  scoreLine(); render(true);
+}
+function scoreLine() { const d = Store.get('battleship'); $('score').textContent = `Проти комп’ютера ${d.aiW || 0}:${d.aiL || 0}` + (d.onW || d.onL ? ` · онлайн ${d.onW || 0}:${d.onL || 0}` : ''); }
+
+function paint(el, grid, showShips) {
+  [...el.children].forEach((c, i) => {
+    const x = i % N, y = Math.floor(i / N), v = grid[y][x];
+    c.className = 'c' + (v === 0 ? ' free' : v === 1 ? (showShips ? ' ship' : ' free') : v === 2 ? ' miss' : v === 3 ? ' hit' : v === 4 ? ' sunk' : v === 5 ? ' ship' : '');
+  });
+}
+function render(keepStatus) {
+  paint($('mine'), myGrid, true); paint($('enemy'), enemyGrid, false);
+  const placing = phase === 'place';
+  $('enemyWrap').style.display = placing ? 'none' : '';
+  $('mine').className = 'board ' + (placing ? 'big' : 'small');
+  $('enemy').classList.toggle('active', phase === 'battle' && myTurn);
+  const ctl = $('ctl'); ctl.innerHTML = '';
+  const btn = (t, fn, ghost) => { const b = document.createElement('button'); b.className = 'btn' + (ghost ? ' ghost' : ''); b.textContent = t; b.onclick = fn; ctl.appendChild(b); return b; };
+  if (placing && !meReady) { btn('🔀 Перемішати', () => { myShips = randomFleet(); myGrid = Array.from({ length: N }, () => Array(N).fill(0)); myShips.forEach(s => s.cells.forEach(([x, y]) => myGrid[y][x] = 1)); render(); }, true); const r = btn('У бій!', ready); if (mode.online && !net) r.disabled = true; }
+  if (phase === 'over') btn('Нова гра', () => { if (net) { net.send({ t: 'new' }); iStartNext = !iStartNext; } newGame(); });
+  if (keepStatus) return;
+  let s;
+  if (mode.online && !net) s = 'Чекаємо на суперника…';
+  else if (placing) s = meReady ? 'Чекаємо, поки суперник розставить кораблі…' : 'Розстав флот: натискай «Перемішати», доки розстановка не сподобається';
+  else if (phase === 'battle') s = myTurn ? (enemyGrid.flat().includes(1) ? 'Постріл…' : '🎯 Твій хід: стріляй по полю суперника') : (mode.online ? 'Суперник цілиться…' : 'Комп’ютер стріляє…');
+  $('status').textContent = s || '';
+}
+pickMode(MODES[0]);
+</script>
+</body>
+</html>

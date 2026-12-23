@@ -1,0 +1,54 @@
+:root {
+  --bg: #0b0d1a; --panel: #151935; --panel2: #1e2347; --text: #e8ecff; --muted: #9aa3c7;
+  --accent: #6aa8ff; --accent2: #b07cff; --good: #4fd18b; --bad: #ff5d6c; --gold: #ffd25e;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { -webkit-user-select: none; user-select: none; }
+.back-btn { position: fixed; left: 12px; bottom: 12px; z-index: 50; color: var(--text); text-decoration: none;
+  background: rgba(21,25,53,.85); border: 1px solid #2c3366; padding: 7px 14px; border-radius: 999px; font-size: 14px; }
+.back-btn:hover { background: var(--panel2); }
+.btn { font: inherit; font-weight: 600; font-size: 16px; padding: 10px 24px; border-radius: 999px; border: 0; cursor: pointer;
+  background: linear-gradient(90deg, var(--accent), var(--accent2)); color: white; }
+.btn:hover { filter: brightness(1.12); }
+.btn:disabled { opacity: .35; cursor: default; filter: none; }
+.btn.ghost { background: var(--panel2); border: 1px solid #2f3770; }
+.overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; background: rgba(8,10,22,.82); z-index: 20; padding: 16px; gap: 6px; }
+.overlay.hidden { display: none; }
+.overlay h1 { font-size: clamp(32px, 6vw, 60px); margin: 0 0 6px;
+  background: linear-gradient(90deg, #7cf, #c8f, #fc7); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.overlay p { margin: 4px 0; color: var(--muted); line-height: 1.5; max-width: 560px; }
+.overlay .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 14px; }
+.hint { font-size: 13px; color: var(--muted); margin-top: 14px; }
+kbd { border: 1px solid #4a5184; border-radius: 4px; padding: 1px 6px; font-family: inherit; font-size: .9em; }
+.levels { display: grid; grid-template-columns: repeat(auto-fill, 56px); gap: 10px; justify-content: center; max-width: 420px; margin-top: 12px; }
+.levels button { height: 56px; font: inherit; font-size: 18px; font-weight: 700; border-radius: 12px; cursor: pointer;
+  border: 1px solid #36408a; background: var(--panel2); color: var(--text); position: relative; }
+.levels button.done { border-color: var(--good); }
+.levels button.done::after { content: "✓"; position: absolute; top: 2px; right: 5px; font-size: 11px; color: var(--good); }
+.levels button:disabled { opacity: .3; cursor: default; }
+.levels button:not(:disabled):hover { background: #2a3170; }
+canvas { display: block; }
+
+/* ---------- телефон ---------- */
+html, body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+body { touch-action: manipulation; -webkit-touch-callout: none; }
+.tpad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: flex; justify-content: space-between; align-items: center;
+  padding: 8px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); pointer-events: none; }
+.tp-cluster { display: flex; gap: 12px; align-items: center; pointer-events: auto; }
+.tp-center { flex-direction: column; gap: 8px; }
+.tp-dpad { display: grid; grid-template-areas: ". u ." "l . r" ". d ."; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 2px; }
+.tp-btn { width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(40,48,100,.55); color: #fff;
+  font: 700 24px system-ui; touch-action: none; -webkit-user-select: none; user-select: none; display: flex; align-items: center; justify-content: center; padding: 0; }
+.tp-dpad .tp-btn { width: 46px; height: 46px; border-radius: 12px; font-size: 18px; }
+.tp-btn.small { width: 46px; height: 46px; font-size: 16px; }
+.tp-btn.wide { width: 84px; border-radius: 32px; font-size: 18px; }
+.tp-btn.on { background: rgba(106,168,255,.75); border-color: #fff; }
+.tp-back { color: var(--muted); text-decoration: none; font-size: 13px; border: 1px solid #2c3366; border-radius: 999px; padding: 6px 12px; background: rgba(21,25,53,.85); }
+body.has-pad .back-btn { display: none; }
+html.touch .kb-only { display: none; }
+.touch-only { display: none; }
+html.touch .touch-only { display: inline; }
+@media (orientation: portrait) { body.has-pad { padding-bottom: var(--pad-h); box-sizing: border-box; } }

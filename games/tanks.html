@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Танкова дуель</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .hud { display: flex; gap: 40px; font-size: 20px; font-weight: 700; margin-bottom: 6px; }
+  .blue { color: #5cb8ff; } .red { color: #ff6b6b; }
+  canvas { border-radius: 10px; box-shadow: 0 0 0 2px #2a3060; touch-action: none; }
+  #touch { position: fixed; inset: 0; z-index: 10; display: none; touch-action: none; }
+  body.playing.touch #touch { display: block; }
+  #fire { position: absolute; right: 28px; bottom: 28px; width: 96px; height: 96px; border-radius: 50%; background: rgba(255,93,108,.35); border: 3px solid rgba(255,255,255,.5); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  #fire.on { background: rgba(255,93,108,.7); }
+  #stick { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 3px solid rgba(255,255,255,.35); background: rgba(255,255,255,.06); display: none; }
+  #knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.5); }
+  #stickHint { position: absolute; left: 28px; bottom: 40px; color: rgba(255,255,255,.4); font-size: 14px; }
+  #rotate { display: none; position: fixed; inset: 0; z-index: 60; background: rgba(8,10,22,.95); align-items: center; justify-content: center; flex-direction: column; font-size: 20px; text-align: center; padding: 20px; gap: 12px; }
+  #rotate span { font-size: 64px; }
+  @media (orientation: portrait) and (pointer: coarse) { body.playing #rotate { display: flex; } }
+  .back-btn { z-index: 15; }
+</style>
+</head>
+<body>
+<div class="hud"><span class="blue">Синій: <span id="s1">0</span></span><span class="red">Червоний: <span id="s2">0</span></span></div>
+<canvas id="c"></canvas>
+<div id="touch"><div id="stickHint">← веди пальцем тут</div><div id="stick"><div id="knob"></div></div><div id="fire">ВОГОНЬ</div></div>
+<div id="rotate"><span>📱↻</span>Поверни телефон горизонтально</div>
+<div class="overlay" id="ov">
+  <h1>Танкова дуель</h1>
+  <p id="msg">Снаряди відскакують від стін. Перемагає той, хто першим виграє 5 раундів.</p>
+  <p><span class="blue"><b>Синій:</b> <kbd>W</kbd><kbd>S</kbd> — їхати, <kbd>A</kbd><kbd>D</kbd> — поворот, <kbd>Пробіл</kbd> — вогонь</span></p>
+  <p><span class="red"><b>Червоний:</b> стрілки, <kbd>Enter</kbd> — вогонь</span></p>
+  <p>На телефоні: джойстик ліворуч (танк їде туди, куди ведеш палець), кнопка вогню праворуч.</p>
+  <div class="row"><button class="btn ghost" id="local">Двоє за однією клавіатурою</button><button class="btn" id="online">🌐 Онлайн удвох</button><button class="btn" id="again" style="display:none">Реванш</button></div>
+  <div class="hint" id="total"></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script src="net.js"></script>
+<script>
+const AW = 960, AH = 600, R = 18;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+if (Net.isTouch) document.body.classList.add('touch');
+function resize() {
+  const s = Math.min((innerWidth - 16) / AW, (innerHeight - 50) / AH), d = devicePixelRatio || 1;
+  cv.width = AW * s * d; cv.height = AH * s * d; cv.style.width = AW * s + 'px'; cv.style.height = AH * s + 'px'; ctx.setTransform(s * d, 0, 0, s * d, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+const COLORS = [{ color: '#5cb8ff', dark: '#1d4f7a' }, { color: '#ff6b6b', dark: '#7a2222' }];
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (['Space', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); });
+addEventListener('keyup', e => keys[e.code] = false);
+
+// ---- сенсорне керування ----
+const touch = { joy: null, fire: false, id: null };
+const stick = $('stick'), knob = $('knob'), fireBtn = $('fire');
+$('touch').addEventListener('pointerdown', e => {
+  if (e.target === fireBtn) { touch.fire = true; fireBtn.classList.add('on'); fireBtn.setPointerCapture(e.pointerId); return; }
+  if (e.clientX > innerWidth * .6) return;
+  touch.id = e.pointerId; touch.ox = e.clientX; touch.oy = e.clientY; touch.joy = { ang: 0, mag: 0 };
+  stick.style.display = 'block'; stick.style.left = e.clientX - 60 + 'px'; stick.style.top = e.clientY - 60 + 'px'; knob.style.left = knob.style.top = '35px';
+  $('stickHint').style.display = 'none';
+});
+$('touch').addEventListener('pointermove', e => {
+  if (e.pointerId !== touch.id || !touch.joy) return;
+  const dx = e.clientX - touch.ox, dy = e.clientY - touch.oy, d = Math.min(50, Math.hypot(dx, dy)), a = Math.atan2(dy, dx);
+  touch.joy = { ang: a, mag: d / 50 };
+  knob.style.left = 35 + Math.cos(a) * d + 'px'; knob.style.top = 35 + Math.sin(a) * d + 'px';
+});
+const endPtr = e => {
+  if (e.target === fireBtn || e.pointerId !== touch.id) { if (e.target === fireBtn) { touch.fire = false; fireBtn.classList.remove('on'); } }
+  if (e.pointerId === touch.id) { touch.joy = null; touch.id = null; stick.style.display = 'none'; }
+};
+$('touch').addEventListener('pointerup', endPtr); $('touch').addEventListener('pointercancel', endPtr);
+
+function readInput(set) { // set: 'p1' | 'p2' | 'any'
+  const k = c => !!keys[c];
+  const W = set === 'p2' ? ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'] : ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space'];
+  let up = k(W[0]), down = k(W[1]), left = k(W[2]), right = k(W[3]), fire = k(W[4]);
+  if (set === 'any') { up ||= k('ArrowUp'); down ||= k('ArrowDown'); left ||= k('ArrowLeft'); right ||= k('ArrowRight'); fire ||= k('Enter'); fire ||= touch.fire; }
+  return { mv: (up ? 1 : 0) - (down ? 1 : 0), turn: (right ? 1 : 0) - (left ? 1 : 0), fire, joy: set === 'any' && touch.joy && touch.joy.mag > .25 ? { ang: +touch.joy.ang.toFixed(3), mag: +touch.joy.mag.toFixed(2) } : null };
+}
+
+// ---- гра ----
+let tanks, walls, layout, shells, parts, wins = [0, 0], state = 'menu', banner = '', online = false, net = null, role = null, remoteIn = null, lastSend = 0, roundTimer = null;
+const LAYOUTS = [
+  [[440, 120, 80, 360], [200, 260, 120, 30], [640, 310, 120, 30]],
+  [[250, 150, 40, 40], [670, 150, 40, 40], [250, 410, 40, 40], [670, 410, 40, 40], [400, 280, 160, 40]],
+  [[300, 0, 30, 220], [630, 380, 30, 220], [300, 380, 30, 120], [630, 100, 30, 120], [440, 270, 80, 60]],
+  [[180, 120, 240, 26], [540, 454, 240, 26], [180, 454, 26, 100], [754, 46, 26, 100], [465, 230, 30, 140]],
+];
+function makeWalls(i) {
+  layout = i;
+  return [{ x: -20, y: -20, w: AW + 40, h: 20 }, { x: -20, y: AH, w: AW + 40, h: 20 }, { x: -20, y: 0, w: 20, h: AH }, { x: AW, y: 0, w: 20, h: AH },
+    ...LAYOUTS[i].map(([x, y, w, h]) => ({ x, y, w, h }))];
+}
+function newRound(li = Math.floor(Math.random() * LAYOUTS.length)) {
+  walls = makeWalls(li); shells = []; parts = [];
+  tanks = [{ x: 80, y: AH / 2, a: 0, hp: 3, cd: 0, alive: true, ...COLORS[0] }, { x: AW - 80, y: AH / 2, a: Math.PI, hp: 3, cd: 0, alive: true, ...COLORS[1] }];
+  state = 'play'; banner = '';
+}
+function startMatch(isOnline) {
+  clearTimeout(roundTimer); online = isOnline; wins = [0, 0]; updHud(); newRound();
+  $('ov').classList.add('hidden'); document.body.classList.add('playing');
+}
+function updHud() { $('s1').textContent = wins[0]; $('s2').textContent = wins[1]; }
+$('local').onclick = () => { if (net) { net.close(); net = null; } startMatch(false); };
+$('online').onclick = () => {
+  if (net) { net.close(); net = null; }
+  Net.lobby('tanks', {
+    onStart(conn, r) {
+      net = conn; role = r; remoteIn = null;
+      conn.on('in', m => { remoteIn = m; });
+      conn.on('st', m => { if (role !== 'guest') return; if (state === 'menu' || state === 'wait') { $('ov').classList.add('hidden'); document.body.classList.add('playing'); } applyState(m); });
+      conn.on('boom', m => boom(m.x, m.y, m.n, m.c));
+      conn.on('fx', m => Sound.beep(...m.a));
+      conn.on('end', m => endMatch(m.w));
+      conn.on('again', () => { if (role === 'host') startMatch(true); });
+      online = true;
+      if (role === 'host') startMatch(true); else { online = true; state = 'wait'; }
+    },
+  });
+};
+$('again').onclick = () => { if (!net) return; net.send({ t: 'again' }); if (role === 'host') startMatch(true); else $('msg').textContent = 'Чекаємо на суперника…'; };
+Net.onLeft = () => { net = null; online = false; state = 'menu'; clearTimeout(roundTimer); document.body.classList.remove('playing'); $('again').style.display = 'none'; $('msg').textContent = 'Суперник від’єднався.'; $('ov').classList.remove('hidden'); };
+
+function circleRect(x, y, r, w) { const cx = Math.max(w.x, Math.min(x, w.x + w.w)), cy = Math.max(w.y, Math.min(y, w.y + w.h)); return (x - cx) ** 2 + (y - cy) ** 2 < r * r; }
+const blocked = (x, y) => walls.some(w => circleRect(x, y, R, w));
+function sfx(...a) { Sound.beep(...a); if (online && role === 'host' && net) net.send({ t: 'fx', a }); }
+function boom(x, y, n, c) {
+  if (online && role === 'host' && net) net.send({ t: 'boom', x, y, n, c });
+  for (let i = 0; i < n; i++) { const a = Math.random() * 7, s = 40 + Math.random() * 220; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .3 + Math.random() * .6, color: c }); }
+}
+function inputs() {
+  if (!online) return [readInput('p1'), readInput('p2')];
+  return [readInput('any'), remoteIn || { mv: 0, turn: 0, fire: false, joy: null }];
+}
+function update(dt) {
+  const ins = inputs();
+  tanks.forEach((t, i) => {
+    if (!t.alive) return;
+    const inp = ins[i]; let mv = inp.mv, turn = inp.turn;
+    if (inp.joy) {
+      let diff = inp.joy.ang - t.a; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      turn = Math.max(-1, Math.min(1, diff * 3)); mv = Math.abs(diff) < 1.1 ? inp.joy.mag : 0;
+    }
+    t.a += turn * 3.2 * dt;
+    const sp = mv * (mv > 0 ? 170 : 110) * dt, nx = t.x + Math.cos(t.a) * sp, ny = t.y + Math.sin(t.a) * sp;
+    const other = tanks[1 - i], clash = (x, y) => blocked(x, y) || (other.alive && Math.hypot(x - other.x, y - other.y) < R * 2);
+    if (!clash(nx, t.y)) t.x = nx; if (!clash(t.x, ny)) t.y = ny;
+    t.cd -= dt;
+    if (inp.fire && t.cd <= 0 && shells.filter(s => s.o === i).length < 4) {
+      t.cd = .45; shells.push({ x: t.x + Math.cos(t.a) * (R + 8), y: t.y + Math.sin(t.a) * (R + 8), vx: Math.cos(t.a) * 380, vy: Math.sin(t.a) * 380, b: 3, o: i, life: 6 });
+      sfx(i ? 240 : 300, .07, 'square', .04);
+    }
+  });
+  for (const s of shells) {
+    s.life -= dt;
+    const nx = s.x + s.vx * dt, ny = s.y + s.vy * dt, hx = walls.some(w => circleRect(nx, s.y, 4, w)), hy = walls.some(w => circleRect(s.x, ny, 4, w));
+    if (hx || hy) { if (hx) s.vx *= -1; if (hy) s.vy *= -1; if (--s.b < 0) s.life = 0; else sfx(900, .02, 'triangle', .02); }
+    else { s.x = nx; s.y = ny; }
+    tanks.forEach((t, i) => {
+      if (!t.alive || s.life <= 0) return;
+      if (Math.hypot(s.x - t.x, s.y - t.y) < R + 4 && (i !== s.o || s.b < 3)) {
+        s.life = 0; t.hp--; boom(s.x, s.y, 10, t.color); sfx(150, .15, 'sawtooth', .05);
+        if (t.hp <= 0) { t.alive = false; boom(t.x, t.y, 50, '#ffb347'); sfx(60, .5, 'sawtooth', .08); }
+      }
+    });
+  }
+  shells = shells.filter(s => s.life > 0);
+  const alive = tanks.filter(t => t.alive);
+  if (state === 'play' && alive.length < 2) {
+    state = 'roundover';
+    if (alive.length === 1) { const i = tanks.indexOf(alive[0]); wins[i]++; banner = (i ? 'Червоний' : 'Синій') + ' виграв раунд'; } else banner = 'Нічия';
+    updHud();
+    roundTimer = setTimeout(() => {
+      const w = wins[0] >= 5 ? 0 : wins[1] >= 5 ? 1 : -1;
+      if (w >= 0) { if (online && net) { sendState(); net.send({ t: 'end', w }); } return endMatch(w); }
+      newRound();
+    }, 1800);
+  }
+  if (online && net && performance.now() - lastSend > 33) sendState();
+}
+function sendState() {
+  lastSend = performance.now();
+  net.send({ t: 'st', l: layout, w: wins, b: banner, k: tanks.map(t => [Math.round(t.x), Math.round(t.y), +t.a.toFixed(3), t.hp, t.alive ? 1 : 0]), s: shells.map(s => [Math.round(s.x), Math.round(s.y), s.o]) });
+}
+function applyState(m) {
+  if (!walls || layout !== m.l) walls = makeWalls(m.l);
+  if (!tanks) tanks = [{ ...COLORS[0] }, { ...COLORS[1] }];
+  m.k.forEach((k, i) => { const t = tanks[i]; t.tx = k[0]; t.ty = k[1]; t.a = k[2]; t.hp = k[3]; t.alive = !!k[4]; if (t.x === undefined) { t.x = k[0]; t.y = k[1]; } });
+  shells = m.s.map(s => ({ x: s[0], y: s[1], o: s[2] })); wins = m.w; banner = m.b; updHud(); state = 'play';
+  if (!parts) parts = [];
+}
+function endMatch(w) {
+  clearTimeout(roundTimer); state = 'menu'; document.body.classList.remove('playing');
+  let txt;
+  if (online) {
+    const mine = role === 'guest' ? 1 : 0, won = w === mine;
+    Store.update('tanks', d => { d[won ? 'onW' : 'onL'] = (d[won ? 'onW' : 'onL'] || 0) + 1; });
+    txt = won ? '🎉 Перемога!' : 'Суперник переміг'; $('again').style.display = '';
+  } else {
+    Store.update('tanks', d => { d.blue = (d.blue || 0) + (w === 0); d.red = (d.red || 0) + (w === 1); });
+    txt = `<b style="color:${COLORS[w].color}">${w ? 'Червоний' : 'Синій'} переміг!</b>`; $('again').style.display = 'none';
+  }
+  const d = Store.get('tanks'); Store.setLabel('tanks', `Матчі: синій ${d.blue || 0} — червоний ${d.red || 0}` + (d.onW || d.onL ? ` · онлайн ${d.onW || 0}:${d.onL || 0}` : ''));
+  if (w === (role === 'guest' && online ? 1 : 0) || !online) Sound.chord([523, 659, 784, 1046]);
+  $('msg').innerHTML = `${txt} Рахунок ${wins[0]} : ${wins[1]}`; showTotal(); $('ov').classList.remove('hidden');
+}
+function showTotal() { const d = Store.get('tanks'); const p = []; if (d.blue || d.red) p.push(`за однією клавіатурою: синій ${d.blue || 0}, червоний ${d.red || 0}`); if (d.onW || d.onL) p.push(`онлайн ${d.onW || 0}:${d.onL || 0}`); $('total').textContent = p.length ? 'Усього матчів: ' + p.join(' · ') : ''; }
+showTotal();
+
+function drawTank(t) {
+  ctx.save(); ctx.translate(t.x, t.y); ctx.rotate(t.a);
+  ctx.fillStyle = t.dark; ctx.fillRect(-R, -R, R * 2, 8); ctx.fillRect(-R, R - 8, R * 2, 8);
+  ctx.fillStyle = t.color; ctx.beginPath(); ctx.roundRect(-R + 2, -R + 6, R * 2 - 4, R * 2 - 12, 5); ctx.fill();
+  ctx.fillStyle = t.dark; ctx.fillRect(0, -3.5, R + 10, 7); ctx.beginPath(); ctx.arc(0, 0, 8, 0, 7); ctx.fill();
+  ctx.restore();
+  for (let i = 0; i < 3; i++) { ctx.fillStyle = i < t.hp ? t.color : '#333a66'; ctx.fillRect(t.x - 15 + i * 11, t.y - R - 14, 8, 4); }
+}
+function draw(dt) {
+  ctx.fillStyle = '#1a2030'; ctx.fillRect(0, 0, AW, AH);
+  ctx.strokeStyle = '#212839'; ctx.lineWidth = 1;
+  for (let x = 0; x < AW; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, AH); ctx.stroke(); }
+  for (let y = 0; y < AH; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(AW, y); ctx.stroke(); }
+  if (!tanks || !walls) return;
+  for (const w of walls) { ctx.fillStyle = '#4a5578'; ctx.fillRect(w.x, w.y, w.w, w.h); ctx.fillStyle = '#5d6a94'; ctx.fillRect(w.x, w.y, w.w, 4); }
+  for (const t of tanks) { if (t.tx !== undefined) { t.x += (t.tx - t.x) * .5; t.y += (t.ty - t.y) * .5; } if (t.alive && t.x !== undefined) drawTank(t); }
+  if (online && tanks[0].x !== undefined) { const me = tanks[role === 'guest' ? 1 : 0]; if (me.alive) { ctx.fillStyle = '#fff'; ctx.font = '600 13px system-ui'; ctx.textAlign = 'center'; ctx.fillText('ти', me.x, me.y + R + 18); } }
+  for (const s of shells) { ctx.fillStyle = COLORS[s.o].color; ctx.beginPath(); ctx.arc(s.x, s.y, 4, 0, 7); ctx.fill(); }
+  for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .95; p.vy *= .95; p.life -= dt; ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2)); ctx.fillStyle = p.color; ctx.fillRect(p.x - 2, p.y - 2, 4, 4); }
+  ctx.globalAlpha = 1; parts = parts.filter(p => p.life > 0);
+  if (banner) { ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0, AH / 2 - 40, AW, 80); ctx.fillStyle = '#fff'; ctx.font = '700 34px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(banner, AW / 2, AH / 2); ctx.textBaseline = 'alphabetic'; }
+}
+let last = performance.now(), lastIn = '';
+function loop(now) {
+  const dt = Math.min(.033, (now - last) / 1000); last = now;
+  if (online && role === 'guest' && net) { const inp = JSON.stringify(readInput('any')); if (inp !== lastIn || now - lastSend > 200) { net.send({ t: 'in', ...JSON.parse(inp) }); lastIn = inp; lastSend = now; } }
+  else if (state === 'play' || state === 'roundover') update(dt);
+  draw(dt); requestAnimationFrame(loop);
+}
+parts = [];
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

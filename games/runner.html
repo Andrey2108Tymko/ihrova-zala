@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Неоновий біг</title>
+<link rel="stylesheet" href="common.css">
+<style> body { overflow: hidden; height: 100vh; } canvas { width: 100vw; height: 100vh; touch-action: none; } </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="overlay" id="ov">
+  <h1>Неоновий біг</h1>
+  <p id="msg">Кубик мчить неоновим містом. Перестрибуй бар’єри, пригинайся під дронами, збирай іскри. Швидкість весь час зростає.</p>
+  <div class="row"><button class="btn" id="go">Бігти</button></div>
+  <div class="hint touch-only">⤒ або дотик до екрана — стрибок (у повітрі ще раз) · ▼ — пригнутися</div>
+  <div class="hint kb-only"><kbd>Пробіл</kbd> / <kbd>↑</kbd> / клік — стрибок (у повітрі можна ще раз) · <kbd>↓</kbd> — пригнутися</div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>TouchPad.add({ left: [{ label: '▼', code: 'ArrowDown' }], right: [{ label: '⤒', code: 'Space' }] });</script>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+let W, H, G;
+function resize() { const d = devicePixelRatio || 1; W = innerWidth; H = innerHeight; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); G = H * .75; }
+addEventListener('resize', resize); resize();
+
+let p, obs, sparks, parts, speed, dist, score, running = false, spawnIn, t = 0;
+let best = Store.get('runner').best || 0;
+const P = 34;
+
+function start() {
+  p = { x: W * .18, y: G - P, vy: 0, jumps: 0, duck: false, rot: 0 };
+  obs = []; sparks = []; parts = []; speed = 380; dist = 0; score = 0; spawnIn = 1; sparkCount = 0;
+  running = true; $('ov').classList.add('hidden');
+}
+function jump() {
+  if (!running) return;
+  if (p.jumps < 2) { p.vy = p.jumps ? -720 : -820; p.jumps++; Sound.beep(p.jumps === 1 ? 520 : 700, .08, 'triangle'); }
+}
+addEventListener('keydown', e => {
+  if (['Space', 'ArrowUp', 'KeyW'].includes(e.code)) { e.preventDefault(); if (!e.repeat) running ? jump() : start(); }
+  if (['ArrowDown', 'KeyS'].includes(e.code)) { e.preventDefault(); if (p) p.duck = true; }
+});
+addEventListener('keyup', e => { if (['ArrowDown', 'KeyS'].includes(e.code) && p) p.duck = false; });
+cv.addEventListener('pointerdown', e => { if (e.clientY > H * .8 && p) p.duck = true; else jump(); });
+addEventListener('pointerup', () => { if (p) p.duck = false; });
+
+function spawn() {
+  const r = Math.random(), x = W + 40;
+  if (r < .45) obs.push({ x, y: G - 46, w: 26, h: 46, kind: 'wall' });
+  else if (r < .65) obs.push({ x, y: G - 30, w: 70, h: 30, kind: 'wall' });
+  else if (r < .85 && speed > 450) obs.push({ x, y: G - 48, w: 44, h: 22, kind: 'drone' });
+  else obs.push({ x, y: G - 70, w: 26, h: 70, kind: 'wall' });
+  if (Math.random() < .6) { const n = 3 + Math.floor(Math.random() * 4), hy = G - 60 - Math.random() * 120; for (let i = 0; i < n; i++) sparks.push({ x: x + 140 + i * 36, y: hy }); }
+  spawnIn = Math.max(.55, 1.3 - speed / 1400) + Math.random() * .7;
+}
+const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+function update(dt) {
+  speed += dt * 9; dist += speed * dt; score = Math.floor(dist / 40) + sparkCount;
+  p.vy += 2400 * dt; p.y += p.vy * dt;
+  const ph = p.duck && p.jumps === 0 ? P * .55 : P;
+  if (p.duck && p.jumps) p.vy += 3000 * dt;
+  if (p.y >= G - P) { p.y = G - P; p.vy = 0; p.jumps = 0; p.rot = 0; } else p.rot += dt * 8;
+  const box = { x: p.x + 3, y: p.y + (P - ph) + 3, w: P - 6, h: ph - 6 };
+  spawnIn -= dt; if (spawnIn <= 0) spawn();
+  for (const o of obs) { o.x -= speed * dt; if (hit(box, o)) return die(); }
+  for (const s of sparks) { s.x -= speed * dt; if (!s.got && Math.abs(s.x - (p.x + P / 2)) < 26 && Math.abs(s.y - (p.y + P / 2)) < 30) { s.got = true; sparkCount += 5; Sound.beep(1200, .05, 'triangle', .03); for (let i = 0; i < 6; i++) parts.push(part(s.x, s.y, 50)); } }
+  obs = obs.filter(o => o.x > -100); sparks = sparks.filter(s => s.x > -20 && !s.got);
+  if (p.jumps === 0 && Math.random() < .5) parts.push({ x: p.x, y: G - 3, vx: -speed * .3, vy: -Math.random() * 60, life: .4, hue: 190 });
+  for (const q of parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; }
+  parts = parts.filter(q => q.life > 0);
+}
+let sparkCount = 0;
+function part(x, y, hue) { const a = Math.random() * 7, s = 60 + Math.random() * 160; return { x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .5, hue }; }
+function die() {
+  running = false; Sound.beep(90, .4, 'sawtooth', .07);
+  for (let i = 0; i < 40; i++) parts.push(part(p.x + P / 2, p.y + P / 2, 320));
+  const isNew = Store.record('runner', 'best', score); best = Store.get('runner').best;
+  Store.setLabel('runner', `Рекорд: ${best}`);
+  setTimeout(() => {
+    if (running) return;
+    $('msg').innerHTML = `Рахунок: <b>${score}</b>${isNew && score ? ' — новий рекорд!' : `<br>Рекорд: ${best}`}`;
+    $('go').textContent = 'Ще раз'; $('ov').classList.remove('hidden');
+  }, 600);
+}
+
+function draw() {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0a0620'); g.addColorStop(1, '#2a0b3a');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#ff6ad5'; ctx.shadowColor = '#ff6ad5'; ctx.shadowBlur = 40;
+  ctx.beginPath(); ctx.arc(W * .7, G - 40, 90, Math.PI, 0); ctx.fill(); ctx.shadowBlur = 0;
+  const off = (dist || t * 60);
+  for (let layer = 0; layer < 2; layer++) {
+    ctx.fillStyle = layer ? '#1a0e33' : '#120a28';
+    const k = layer ? .5 : .25, bw = 70;
+    for (let i = -1; i < W / bw + 2; i++) {
+      const seed = Math.floor(i + off * k / bw) + layer * 99, hgt = 60 + (Math.sin(seed * 12.9898) * 43758.5453 % 1 + 1) % 1 * (layer ? 140 : 220);
+      ctx.fillRect(i * bw - (off * k) % bw, G - hgt, bw - 6, hgt);
+    }
+  }
+  ctx.fillStyle = '#0d0618'; ctx.fillRect(0, G, W, H - G);
+  ctx.strokeStyle = 'rgba(120,220,255,.45)'; ctx.lineWidth = 1;
+  for (let i = 0; i < 10; i++) { const y = G + (i * i) * 3.2; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  for (let i = -20; i < 20; i++) { const x0 = W / 2 + (i * 80 - (off % 80)); ctx.beginPath(); ctx.moveTo(x0, G); ctx.lineTo(W / 2 + (x0 - W / 2) * 4, H); ctx.stroke(); }
+  ctx.strokeStyle = '#6cf'; ctx.lineWidth = 3; ctx.shadowColor = '#6cf'; ctx.shadowBlur = 12; ctx.beginPath(); ctx.moveTo(0, G); ctx.lineTo(W, G); ctx.stroke();
+  if (!p) { ctx.shadowBlur = 0; return; }
+  for (const s of sparks) { ctx.fillStyle = '#ffd25e'; ctx.shadowColor = '#ffb000'; ctx.beginPath(); ctx.arc(s.x, s.y + Math.sin(t * 6 + s.x) * 3, 6, 0, 7); ctx.fill(); }
+  for (const o of obs) {
+    const c = o.kind === 'drone' ? '#ff5d6c' : '#b07cff'; ctx.strokeStyle = c; ctx.shadowColor = c; ctx.fillStyle = o.kind === 'drone' ? '#3a0f1c' : '#1e0f3a';
+    ctx.fillRect(o.x, o.y, o.w, o.h); ctx.strokeRect(o.x, o.y, o.w, o.h);
+    if (o.kind === 'drone') { ctx.beginPath(); ctx.moveTo(o.x - 6, o.y - 4 + Math.sin(t * 40) * 2); ctx.lineTo(o.x + o.w + 6, o.y - 4 - Math.sin(t * 40) * 2); ctx.stroke(); }
+  }
+  ctx.shadowBlur = 0;
+  ctx.globalCompositeOperation = 'lighter';
+  for (const q of parts) { ctx.fillStyle = `hsla(${q.hue},100%,65%,${q.life * 2})`; ctx.fillRect(q.x, q.y, 3, 3); }
+  ctx.globalCompositeOperation = 'source-over';
+  if (running) {
+    const ph = p.duck && p.jumps === 0 ? P * .55 : P;
+    ctx.save(); ctx.translate(p.x + P / 2, p.y + P - ph / 2); ctx.rotate(p.rot);
+    ctx.fillStyle = '#6cf'; ctx.shadowColor = '#6cf'; ctx.shadowBlur = 20; ctx.fillRect(-P / 2, -ph / 2, P, ph);
+    ctx.fillStyle = '#0a0620'; ctx.shadowBlur = 0; ctx.fillRect(4, -ph / 2 + 7, 6, 6); ctx.restore();
+  }
+  ctx.fillStyle = '#fff'; ctx.font = '700 26px system-ui'; ctx.textAlign = 'left'; ctx.fillText(score, 20, 40);
+  ctx.font = '15px system-ui'; ctx.fillStyle = '#c9b6ff'; ctx.fillText(`Рекорд ${Math.max(best, score)}`, 20, 64);
+}
+let last = performance.now();
+function loop(now) { const dt = Math.min(.033, (now - last) / 1000); last = now; t += dt; if (running) update(dt); else if (parts) { for (const q of parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; } parts = parts.filter(q => q.life > 0); } draw(); requestAnimationFrame(loop); }
+$('go').onclick = start;
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

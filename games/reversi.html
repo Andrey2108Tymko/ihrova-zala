@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Реверсі</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  .top { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .top .btn { font-size: 14px; padding: 7px 14px; }
+  .top .btn.on { outline: 2px solid var(--accent); }
+  #status { font-size: 20px; font-weight: 600; min-height: 28px; text-align: center; }
+  canvas { cursor: pointer; border-radius: 10px; box-shadow: 0 0 0 6px #3b2a1a; }
+  #score { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="top" id="modes"></div>
+<div id="status"></div>
+<canvas id="c"></canvas>
+<div id="score"></div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script src="net.js"></script>
+<script>
+const N = 8;
+const MODES = [{ id: 'easy', name: 'Проти ШІ: легко', d: 1 }, { id: 'mid', name: 'Проти ШІ: середньо', d: 3 }, { id: 'hard', name: 'Проти ШІ: складно', d: 5 }, { id: 'pvp', name: 'Двоє за одним екраном', d: 0 }, { id: 'online', name: '🌐 Онлайн удвох', d: 0, online: true }];
+const W = [[100, -20, 10, 5, 5, 10, -20, 100], [-20, -50, -2, -2, -2, -2, -50, -20], [10, -2, 1, 1, 1, 1, -2, 10], [5, -2, 1, 0, 0, 1, -2, 5], [5, -2, 1, 0, 0, 1, -2, 5], [10, -2, 1, 1, 1, 1, -2, 10], [-20, -50, -2, -2, -2, -2, -50, -20], [100, -20, 10, 5, 5, 10, -20, 100]];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+let S, board, turn, mode = MODES[1], over, flips = [], lastMove = null, busy = false, net = null, me = 1;
+function resize() { S = Math.floor(Math.min((innerWidth - 32) / N, (innerHeight - 170) / N, 76)); const d = devicePixelRatio || 1; cv.width = cv.height = N * S * d; cv.style.width = cv.style.height = N * S + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener('resize', resize); resize();
+MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = m.name; b.dataset.id = m.id; b.onclick = () => pickMode(m); $('modes').appendChild(b); });
+
+function pickMode(m) {
+  if (net) { net.close(); net = null; }
+  mode = m;
+  if (m.online) {
+    newGame(); $('status').textContent = 'Чекаємо на суперника…';
+    Net.lobby('reversi', {
+      onStart(conn, role) {
+        net = conn; me = role === 'host' ? 1 : 2;
+        conn.on('move', msg => { if (over || turn === me) return; const f = captures(board, msg.r, msg.c, turn); if (f.length) doMove({ r: msg.r, c: msg.c, f }); });
+        conn.on('new', () => { me = 3 - me; newGame(); });
+        newGame();
+      },
+      onCancel() { pickMode(MODES[1]); },
+    });
+  } else newGame();
+}
+Net.onLeft = () => pickMode(MODES[1]);
+function newGame() {
+  board = Array.from({ length: N }, () => Array(N).fill(0));
+  board[3][3] = board[4][4] = 2; board[3][4] = board[4][3] = 1;
+  turn = 1; over = false; flips = []; lastMove = null; busy = false;
+  [...$('modes').children].forEach(b => b.classList.toggle('on', b.dataset.id === mode.id));
+  status(); scoreLine();
+}
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+function captures(b, r, c, p) {
+  if (b[r][c]) return [];
+  const out = [];
+  for (const [dr, dc] of DIRS) {
+    const line = []; let rr = r + dr, cc = c + dc;
+    while (rr >= 0 && rr < N && cc >= 0 && cc < N && b[rr][cc] === 3 - p) { line.push([rr, cc]); rr += dr; cc += dc; }
+    if (line.length && rr >= 0 && rr < N && cc >= 0 && cc < N && b[rr][cc] === p) out.push(...line);
+  }
+  return out;
+}
+function moves(b, p) { const m = []; for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { const f = captures(b, r, c, p); if (f.length) m.push({ r, c, f }); } return m; }
+const count = (b, p) => b.flat().filter(v => v === p).length;
+function status() {
+  const a = count(board, 1), b = count(board, 2);
+  if (mode.online) { if (!over) $('status').innerHTML = `⚫ ${a} : ${b} ⚪ &nbsp;·&nbsp; ` + (!net ? 'Чекаємо на суперника…' : `Ти граєш ${me === 1 ? 'чорними' : 'білими'} · ` + (turn === me ? '<b>твій хід</b>' : 'хід суперника…')); return; }
+  const who = mode.d ? (turn === 1 ? 'Твій хід (чорні)' : 'Комп’ютер думає…') : `Ходять ${turn === 1 ? 'чорні' : 'білі'}`;
+  if (!over) $('status').innerHTML = `⚫ ${a} : ${b} ⚪ &nbsp;·&nbsp; ${who}`;
+}
+function scoreLine() { const d = Store.get('reversi'); $('score').textContent = `Перемоги над ШІ: легко ${d.easy || 0} · середньо ${d.mid || 0} · складно ${d.hard || 0}${d.onW || d.onL ? ` · онлайн ${d.onW || 0}:${d.onL || 0}` : ''}`; }
+function apply(b, m, p) { b[m.r][m.c] = p; for (const [r, c] of m.f) b[r][c] = p; }
+function doMove(m) {
+  apply(board, m, turn); lastMove = [m.r, m.c]; flips = m.f.map(([r, c]) => ({ r, c, t: 0 }));
+  Sound.beep(turn === 1 ? 420 : 340, .06, 'triangle', .05);
+  next();
+}
+function next() {
+  const opp = 3 - turn;
+  if (moves(board, opp).length) turn = opp;
+  else if (!moves(board, turn).length) return finish();
+  else if (mode.d || true) { /* суперник пропускає хід */ }
+  status();
+  if (mode.d && turn === 2) { busy = true; setTimeout(ai, 450); }
+}
+function finish() {
+  over = true; const a = count(board, 1), b = count(board, 2);
+  let txt;
+  if (a === b) txt = 'Нічия!';
+  else if (mode.online) {
+    const won = (me === 1 ? a > b : b > a); txt = won ? '🎉 Перемога!' : 'Суперник переміг';
+    Store.update('reversi', d => { d[won ? 'onW' : 'onL'] = (d[won ? 'onW' : 'onL'] || 0) + 1; });
+    won ? Sound.chord([523, 659, 784, 1046]) : Sound.beep(150, .4, 'sawtooth', .05);
+  }
+  else if (mode.d) {
+    if (a > b) { txt = '🎉 Перемога!'; Store.update('reversi', d => d[mode.id] = (d[mode.id] || 0) + 1); Sound.chord([523, 659, 784, 1046]); }
+    else { txt = 'Комп’ютер переміг'; Sound.beep(150, .4, 'sawtooth', .05); }
+    const d = Store.get('reversi'); Store.setLabel('reversi', `Перемоги над ШІ: ${(d.easy || 0) + (d.mid || 0) + (d.hard || 0)}`);
+  } else txt = a > b ? 'Перемогли чорні!' : 'Перемогли білі!';
+  $('status').innerHTML = `⚫ ${a} : ${b} ⚪ &nbsp;·&nbsp; ${txt} <a href="#" id="re" style="color:var(--accent);font-size:16px">Ще партію</a>`;
+  $('re').onclick = e => { e.preventDefault(); if (net) { net.send({ t: 'new' }); me = 3 - me; } newGame(); }; scoreLine();
+}
+function evalB(b) {
+  let s = 0; for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (b[r][c]) s += (b[r][c] === 2 ? 1 : -1) * W[r][c];
+  s += (moves(b, 2).length - moves(b, 1).length) * 4;
+  return s;
+}
+function search(b, depth, a, bt, p) {
+  const ms = moves(b, p);
+  if (depth === 0) return evalB(b);
+  if (!ms.length) { if (!moves(b, 3 - p).length) { const d = count(b, 2) - count(b, 1); return d * 1000; } return search(b, depth - 1, a, bt, 3 - p); }
+  ms.sort((x, y) => W[y.r][y.c] - W[x.r][x.c]);
+  for (const m of ms) {
+    const nb = b.map(r => [...r]); apply(nb, m, p);
+    const v = search(nb, depth - 1, a, bt, 3 - p);
+    if (p === 2) a = Math.max(a, v); else bt = Math.min(bt, v);
+    if (a >= bt) break;
+  }
+  return p === 2 ? a : bt;
+}
+function ai() {
+  if (over) return;
+  const ms = moves(board, 2); let best = ms[0], bv = -Infinity;
+  for (const m of ms) { const nb = board.map(r => [...r]); apply(nb, m, 2); const v = search(nb, mode.d - 1, -Infinity, Infinity, 1) + (mode.d === 1 ? Math.random() * 30 : 0); if (v > bv) { bv = v; best = m; } }
+  busy = false; doMove(best);
+}
+cv.addEventListener('click', e => {
+  if (over || busy || (mode.d && turn === 2) || (mode.online && (!net || turn !== me))) return;
+  const rc = cv.getBoundingClientRect(), c = Math.floor((e.clientX - rc.left) / S), r = Math.floor((e.clientY - rc.top) / S);
+  if (r < 0 || c < 0 || r >= N || c >= N) return;
+  const f = captures(board, r, c, turn); if (f.length) { if (mode.online) net.send({ t: 'move', r, c }); doMove({ r, c, f }); } else Sound.beep(150, .05, 'square', .02);
+});
+function draw(dt) {
+  ctx.fillStyle = '#1f7a4a'; ctx.fillRect(0, 0, N * S, N * S);
+  ctx.strokeStyle = '#155c37'; ctx.lineWidth = 2;
+  for (let i = 1; i < N; i++) { ctx.beginPath(); ctx.moveTo(i * S, 0); ctx.lineTo(i * S, N * S); ctx.moveTo(0, i * S); ctx.lineTo(N * S, i * S); ctx.stroke(); }
+  if (!board) return;
+  const showHints = !over && !(mode.d && turn === 2) && !(mode.online && turn !== me);
+  if (showHints) for (const m of moves(board, turn)) { ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.arc((m.c + .5) * S, (m.r + .5) * S, S * .12, 0, 7); ctx.fill(); }
+  for (const f of flips) f.t = Math.min(1, f.t + dt * 4);
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const p = board[r][c]; if (!p) continue;
+    const f = flips.find(f => f.r === r && f.c === c), sx = f ? Math.abs(Math.cos(f.t * Math.PI)) : 1, shown = f && f.t < .5 ? 3 - p : p;
+    ctx.save(); ctx.translate((c + .5) * S, (r + .5) * S); ctx.scale(Math.max(.05, sx), 1);
+    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.arc(2, 3, S * .4, 0, 7); ctx.fill();
+    ctx.fillStyle = shown === 1 ? '#15161c' : '#f2f2f2'; ctx.beginPath(); ctx.arc(0, 0, S * .4, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  if (lastMove) { ctx.fillStyle = '#ff5d6c'; ctx.beginPath(); ctx.arc((lastMove[1] + .5) * S, (lastMove[0] + .5) * S, S * .07, 0, 7); ctx.fill(); }
+}
+let last = performance.now();
+function loop(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; draw(dt); requestAnimationFrame(loop); }
+newGame(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>

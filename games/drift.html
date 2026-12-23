@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Зоряний дрейф</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #05060f; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; color: #e8ecff; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; text-align: center; background: rgba(5,6,15,.72); }
+  #overlay.hidden { display: none; }
+  h1 { font-size: clamp(36px, 7vw, 72px); margin: 0 0 8px; letter-spacing: 2px; background: linear-gradient(90deg,#7cf,#c8f,#fc7); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { margin: 6px 0; opacity: .85; line-height: 1.5; }
+  button { margin-top: 22px; font-size: 20px; padding: 12px 36px; border-radius: 999px; border: 0; cursor: pointer; background: linear-gradient(90deg,#4af,#a6f); color: white; font-weight: 600; }
+  button:hover { filter: brightness(1.15); }
+  .keys { font-size: 14px; opacity: .7; margin-top: 18px; }
+  kbd { border: 1px solid #556; border-radius: 4px; padding: 1px 6px; font-family: inherit; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="overlay">
+  <h1>Зоряний дрейф</h1>
+  <p id="msg">Знищуй астероїди, збирай кристали, переживи якомога більше хвиль.</p>
+  <button id="start">Грати</button>
+  <div class="keys touch-only">Ліва половина екрана — джойстик руху · права половина — торкнись і веди пальцем: корабель цілиться й стріляє</div>
+  <div class="keys kb-only">
+    <kbd>W A S D</kbd> / стрілки — рух &nbsp;·&nbsp; миша — приціл &nbsp;·&nbsp; <kbd>ЛКМ</kbd> / <kbd>Пробіл</kbd> — вогонь &nbsp;·&nbsp; <kbd>P</kbd> — пауза
+  </div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const overlay = document.getElementById('overlay'), msg = document.getElementById('msg'), startBtn = document.getElementById('start');
+let W, H, DPR;
+function resize() { DPR = window.devicePixelRatio || 1; W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR,0,0,DPR,0,0); }
+addEventListener('resize', resize); resize();
+
+let best = Store.get('drift').best || 0;
+const keys = {}, mouse = { x: W/2, y: H/2, down: false };
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); if (e.code === 'KeyP' && state === 'play') paused = !paused; });
+addEventListener('keyup', e => keys[e.code] = false);
+cv.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+cv.addEventListener('mousedown', () => mouse.down = true);
+// сенсорне керування
+const tj = { id: null, ox: 0, oy: 0, dx: 0, dy: 0 }, ta = { id: null };
+cv.style.touchAction = 'none';
+cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+cv.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  if (e.clientX < W / 2 && tj.id === null) { tj.id = e.pointerId; tj.ox = e.clientX; tj.oy = e.clientY; tj.dx = tj.dy = 0; }
+  else if (ta.id === null) { ta.id = e.pointerId; mouse.x = e.clientX; mouse.y = e.clientY; mouse.down = true; }
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerId === tj.id) { let dx = e.clientX - tj.ox, dy = e.clientY - tj.oy; const d = Math.hypot(dx, dy); if (d > 60) { dx *= 60 / d; dy *= 60 / d; } tj.dx = dx; tj.dy = dy; }
+  if (e.pointerId === ta.id) { mouse.x = e.clientX; mouse.y = e.clientY; }
+});
+const tEnd = e => { if (e.pointerId === tj.id) { tj.id = null; tj.dx = tj.dy = 0; } if (e.pointerId === ta.id) { ta.id = null; mouse.down = false; } };
+cv.addEventListener('pointerup', tEnd); cv.addEventListener('pointercancel', tEnd);
+addEventListener('mouseup', () => mouse.down = false);
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const stars = Array.from({length: 180}, () => ({ x: Math.random(), y: Math.random(), z: rand(.2, 1) }));
+
+let state = 'menu', paused = false, ship, bullets, rocks, gems, parts, powers, score, wave, lives, shake, combo, comboT, waveT;
+
+// ---------- audio ----------
+let ac;
+const beep = (f, d = .08, type = 'square', v = .05) => Sound.beep(f, d, type, v);
+
+function reset() {
+  ship = { x: W/2, y: H/2, vx: 0, vy: 0, a: 0, cd: 0, inv: 2, shield: 0, triple: 0 };
+  bullets = []; rocks = []; gems = []; parts = []; powers = [];
+  score = 0; wave = 0; lives = 3; shake = 0; combo = 1; comboT = 0; waveT = 0;
+  nextWave();
+}
+function nextWave() {
+  wave++; waveT = 2;
+  const n = 3 + wave * 2;
+  for (let i = 0; i < n; i++) spawnRock(3);
+}
+function spawnRock(size, x, y) {
+  if (x === undefined) {
+    const side = Math.floor(Math.random() * 4);
+    x = side === 0 ? -40 : side === 1 ? W + 40 : rand(0, W);
+    y = side === 2 ? -40 : side === 3 ? H + 40 : rand(0, H);
+  }
+  const sp = rand(30, 70) * (1 + wave * .08) * (4 - size) ** .5;
+  const ang = Math.random() * Math.PI * 2;
+  const r = size * 16 + 6;
+  const pts = Array.from({length: 11}, (_, i) => ({ a: i / 11 * Math.PI * 2, r: r * rand(.75, 1.1) }));
+  rocks.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, r, size, pts, rot: 0, vr: rand(-1, 1), hp: size, hue: rand(190, 280) });
+}
+function burst(x, y, n, hue, sp = 200) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = rand(20, sp);
+    parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(.3, .9), max: .9, hue });
+  }
+}
+const wrap = o => { const m = o.r || 10; if (o.x < -m - 40) o.x = W + m; if (o.x > W + m + 40) o.x = -m; if (o.y < -m - 40) o.y = H + m; if (o.y > H + m + 40) o.y = -m; };
+
+function update(dt) {
+  // ship
+  let ax = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  let ay = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
+  if (tj.id !== null) { ax = tj.dx / 60; ay = tj.dy / 60; }
+  ship.vx += ax * 900 * dt; ship.vy += ay * 900 * dt;
+  ship.vx *= Math.pow(.04, dt); ship.vy *= Math.pow(.04, dt);
+  ship.x = Math.max(12, Math.min(W - 12, ship.x + ship.vx * dt));
+  ship.y = Math.max(12, Math.min(H - 12, ship.y + ship.vy * dt));
+  ship.a = Math.atan2(mouse.y - ship.y, mouse.x - ship.x);
+  ship.cd -= dt; ship.inv -= dt; ship.shield -= dt; ship.triple -= dt;
+  if ((ax || ay) && Math.random() < .6) parts.push({ x: ship.x - Math.cos(ship.a) * 10, y: ship.y - Math.sin(ship.a) * 10, vx: -ship.vx * .3 + rand(-30, 30), vy: -ship.vy * .3 + rand(-30, 30), life: .35, max: .35, hue: 30 });
+
+  if ((mouse.down || keys.Space) && ship.cd <= 0) {
+    ship.cd = .14;
+    const spread = ship.triple > 0 ? [-.18, 0, .18] : [0];
+    for (const s of spread) {
+      const a = ship.a + s;
+      bullets.push({ x: ship.x + Math.cos(a) * 14, y: ship.y + Math.sin(a) * 14, vx: Math.cos(a) * 700, vy: Math.sin(a) * 700, life: 1 });
+    }
+    beep(880, .05, 'square', .025);
+  }
+
+  for (const b of bullets) { b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; }
+  bullets = bullets.filter(b => b.life > 0 && b.x > -10 && b.x < W + 10 && b.y > -10 && b.y < H + 10);
+
+  for (const r of rocks) { r.x += r.vx * dt; r.y += r.vy * dt; r.rot += r.vr * dt; wrap(r); }
+
+  // bullets vs rocks
+  for (const b of bullets) for (const r of rocks) {
+    if (r.dead || b.life <= 0) continue;
+    if ((b.x - r.x) ** 2 + (b.y - r.y) ** 2 < r.r * r.r) {
+      b.life = 0; r.hp--;
+      burst(b.x, b.y, 5, r.hue, 120);
+      if (r.hp <= 0) {
+        r.dead = true;
+        score += (4 - r.size) * 10 * combo;
+        combo = Math.min(combo + 1, 8); comboT = 2;
+        burst(r.x, r.y, 14 + r.size * 6, r.hue);
+        shake = Math.max(shake, r.size * 3);
+        beep(120 + r.size * 40, .15, 'sawtooth', .04);
+        if (r.size > 1) for (let k = 0; k < 2; k++) spawnRock(r.size - 1, r.x, r.y);
+        if (Math.random() < .5) gems.push({ x: r.x, y: r.y, vx: rand(-60, 60), vy: rand(-60, 60), life: 8, t: 0 });
+        if (Math.random() < .08) powers.push({ x: r.x, y: r.y, kind: Math.random() < .5 ? 'shield' : 'triple', life: 10, t: 0 });
+      }
+    }
+  }
+  rocks = rocks.filter(r => !r.dead);
+
+  // pickups
+  for (const g of gems) {
+    g.t += dt; g.life -= dt;
+    const dx = ship.x - g.x, dy = ship.y - g.y, d = Math.hypot(dx, dy);
+    if (d < 120) { g.vx += dx / d * 900 * dt; g.vy += dy / d * 900 * dt; }
+    g.vx *= Math.pow(.2, dt); g.vy *= Math.pow(.2, dt);
+    g.x += g.vx * dt; g.y += g.vy * dt;
+    if (d < 18) { g.life = 0; score += 25 * combo; beep(1320, .07, 'triangle', .05); burst(g.x, g.y, 6, 50, 80); }
+  }
+  gems = gems.filter(g => g.life > 0);
+  for (const p of powers) {
+    p.t += dt; p.life -= dt;
+    if (Math.hypot(ship.x - p.x, ship.y - p.y) < 22) {
+      p.life = 0;
+      if (p.kind === 'shield') ship.shield = 8; else ship.triple = 10;
+      beep(660, .1, 'triangle', .06); setTimeout(() => beep(990, .15, 'triangle', .06), 90);
+    }
+  }
+  powers = powers.filter(p => p.life > 0);
+
+  // ship vs rocks
+  for (const r of rocks) {
+    if ((ship.x - r.x) ** 2 + (ship.y - r.y) ** 2 < (r.r + 10) ** 2) {
+      if (ship.shield > 0) {
+        r.dead = true; burst(r.x, r.y, 20, 180); score += 10; shake = 6; beep(300, .1, 'square', .04);
+        if (r.size > 1) for (let k = 0; k < 2; k++) spawnRock(r.size - 1, r.x, r.y);
+      } else if (ship.inv <= 0) {
+        lives--; ship.inv = 2.5; combo = 1; shake = 16;
+        burst(ship.x, ship.y, 40, 10, 260); beep(80, .4, 'sawtooth', .08);
+        if (lives <= 0) return gameOver();
+      }
+    }
+  }
+  rocks = rocks.filter(r => !r.dead);
+
+  comboT -= dt; if (comboT <= 0) combo = 1;
+  waveT -= dt;
+  if (rocks.length === 0) { score += wave * 100; nextWave(); beep(523, .12, 'triangle', .06); setTimeout(() => beep(784, .2, 'triangle', .06), 120); }
+
+  for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .96; p.vy *= .96; p.life -= dt; }
+  parts = parts.filter(p => p.life > 0);
+  shake *= Math.pow(.02, dt);
+}
+
+function gameOver() {
+  state = 'over';
+  const isBest = score > best;
+  if (isBest) best = score;
+  Store.record('drift', 'best', score); Store.record('drift', 'wave', wave);
+  Store.setLabel('drift', `Рекорд: ${best} · хвиля ${Store.get('drift').wave}`);
+  msg.innerHTML = `Гру закінчено — хвиля ${wave}<br>Рахунок: <b>${score}</b>${isBest ? ' — новий рекорд!' : `<br>Рекорд: ${best}`}`;
+  startBtn.textContent = 'Ще раз';
+  overlay.classList.remove('hidden');
+}
+
+function draw(t) {
+  ctx.fillStyle = '#05060f'; ctx.fillRect(0, 0, W, H);
+  // stars (parallax with ship)
+  const ox = ship ? (ship.x - W/2) : 0, oy = ship ? (ship.y - H/2) : 0;
+  for (const s of stars) {
+    const x = ((s.x * W - ox * s.z * .05) % W + W) % W, y = ((s.y * H - oy * s.z * .05 + t * 8 * s.z) % H + H) % H;
+    ctx.fillStyle = `rgba(200,215,255,${s.z * .8})`; ctx.fillRect(x, y, s.z * 2, s.z * 2);
+  }
+  if (!ship) return;
+  ctx.save();
+  if (shake > .3) ctx.translate(rand(-shake, shake), rand(-shake, shake));
+
+  ctx.globalCompositeOperation = 'lighter';
+  for (const p of parts) { ctx.fillStyle = `hsla(${p.hue},100%,60%,${p.life / p.max})`; ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); }
+  ctx.globalCompositeOperation = 'source-over';
+
+  for (const r of rocks) {
+    ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.rot);
+    ctx.beginPath();
+    r.pts.forEach((p, i) => { const x = Math.cos(p.a) * p.r, y = Math.sin(p.a) * p.r; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.closePath();
+    ctx.fillStyle = `hsl(${r.hue},25%,18%)`; ctx.fill();
+    ctx.strokeStyle = `hsl(${r.hue},80%,65%)`; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+  }
+  for (const g of gems) {
+    if (g.life < 2 && Math.floor(g.t * 10) % 2) continue;
+    ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.t * 3);
+    ctx.fillStyle = '#ffd860'; ctx.shadowColor = '#ffb000'; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(5, 0); ctx.lineTo(0, 7); ctx.lineTo(-5, 0); ctx.fill();
+    ctx.restore();
+  }
+  for (const p of powers) {
+    if (p.life < 3 && Math.floor(p.t * 8) % 2) continue;
+    const c = p.kind === 'shield' ? '#5ef' : '#f6c';
+    ctx.save(); ctx.translate(p.x, p.y + Math.sin(p.t * 4) * 3);
+    ctx.strokeStyle = c; ctx.shadowColor = c; ctx.shadowBlur = 16; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = c; ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.kind === 'shield' ? 'S' : 'x3', 0, 1);
+    ctx.restore();
+  }
+  ctx.fillStyle = '#bff'; ctx.shadowColor = '#6cf'; ctx.shadowBlur = 10;
+  for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 2.5, 0, Math.PI * 2); ctx.fill(); }
+  ctx.shadowBlur = 0;
+
+  // ship
+  if (!(ship.inv > 0 && Math.floor(t * 12) % 2)) {
+    ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(ship.a);
+    ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(-10, -10); ctx.lineTo(-5, 0); ctx.lineTo(-10, 10); ctx.closePath();
+    ctx.fillStyle = '#e8ecff'; ctx.shadowColor = '#8af'; ctx.shadowBlur = 14; ctx.fill();
+    ctx.restore();
+  }
+  if (ship.shield > 0 && !(ship.shield < 2 && Math.floor(t * 10) % 2)) {
+    ctx.strokeStyle = 'rgba(90,230,255,.8)'; ctx.lineWidth = 2; ctx.shadowColor = '#5ef'; ctx.shadowBlur = 16;
+    ctx.beginPath(); ctx.arc(ship.x, ship.y, 22, 0, Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+
+  // HUD
+  ctx.fillStyle = '#e8ecff'; ctx.font = '600 20px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  ctx.fillText(`Рахунок: ${score}`, 18, 16);
+  ctx.font = '15px system-ui'; ctx.fillStyle = 'rgba(232,236,255,.7)';
+  ctx.fillText(`Хвиля ${wave}   ·   Рекорд ${Math.max(best, score)}`, 18, 42);
+  if (combo > 1) { ctx.fillStyle = '#fc7'; ctx.font = '600 18px system-ui'; ctx.fillText(`Комбо x${combo}`, 18, 66); }
+  for (let i = 0; i < lives; i++) {
+    ctx.save(); ctx.translate(W - 30 - i * 28, 30); ctx.rotate(-Math.PI / 2);
+    ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-7, -7); ctx.lineTo(-3, 0); ctx.lineTo(-7, 7); ctx.closePath();
+    ctx.fillStyle = '#e8ecff'; ctx.fill(); ctx.restore();
+  }
+  let py = 56; ctx.textAlign = 'right'; ctx.font = '14px system-ui';
+  if (ship.shield > 0) { ctx.fillStyle = '#5ef'; ctx.fillText(`Щит ${ship.shield.toFixed(1)}с`, W - 18, py); py += 20; }
+  if (ship.triple > 0) { ctx.fillStyle = '#f6c'; ctx.fillText(`Потрійний постріл ${ship.triple.toFixed(1)}с`, W - 18, py); }
+  if (waveT > 0 && state === 'play') {
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '700 44px system-ui';
+    ctx.fillStyle = `rgba(232,236,255,${Math.min(1, waveT)})`; ctx.fillText(`Хвиля ${wave}`, W / 2, H / 3);
+  }
+  if (tj.id !== null) {
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(tj.ox, tj.oy, 60, 0, 7); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.beginPath(); ctx.arc(tj.ox + tj.dx, tj.oy + tj.dy, 24, 0, 7); ctx.fill();
+  }
+  if (paused) {
+    ctx.fillStyle = 'rgba(5,6,15,.6)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#e8ecff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '700 40px system-ui';
+    ctx.fillText('Пауза — натисни P', W / 2, H / 2);
+  }
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (state === 'play' && !paused) update(dt);
+  draw(now / 1000);
+  requestAnimationFrame(loop);
+}
+startBtn.onclick = () => { reset(); state = 'play'; paused = false; overlay.classList.add('hidden'); };
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

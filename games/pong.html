@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Пінг-понг</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  canvas { border-radius: 10px; box-shadow: 0 0 0 2px #262c5c; touch-action: none; }
+  #rotate { display: none; position: fixed; inset: 0; z-index: 60; background: rgba(8,10,22,.95); align-items: center; justify-content: center; flex-direction: column; font-size: 20px; text-align: center; padding: 20px; gap: 12px; }
+  #rotate span { font-size: 64px; }
+  @media (orientation: portrait) and (pointer: coarse) { body.playing #rotate { display: flex; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="rotate"><span>📱↻</span>Поверни телефон горизонтально</div>
+<div class="overlay" id="ov">
+  <h1>Пінг-понг</h1>
+  <p id="msg">Відбивай м’яч ракеткою. З кожним ударом м’яч летить швидше, а кут відскоку залежить від того, якою частиною ракетки влучено. Гра триває до 7 очок.</p>
+  <div class="row"><button class="btn" data-m="1">Проти ШІ: легко</button><button class="btn" data-m="2">Середньо</button><button class="btn" data-m="3">Складно</button></div>
+  <div class="row"><button class="btn ghost" data-m="0">Двоє за однією клавіатурою</button><button class="btn" data-m="online">🌐 Онлайн удвох</button><button class="btn" data-m="again" id="againBtn" style="display:none">Реванш</button></div>
+  <div class="hint">На телефоні: води пальцем угору-вниз · клавіатура: лівий гравець <kbd>W</kbd> <kbd>S</kbd> або миша, правий <kbd>↑</kbd> <kbd>↓</kbd> · <kbd>P</kbd> — пауза</div>
+  <div class="hint" id="rec"></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script src="net.js"></script>
+<script>
+const AW = 900, AH = 540, PW = 14, PH = 90, WIN = 7;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+function resize() { const s = Math.min((innerWidth - 16) / AW, (innerHeight - 16) / AH), d = devicePixelRatio || 1; cv.width = AW * s * d; cv.height = AH * s * d; cv.style.width = AW * s + 'px'; cv.style.height = AH * s + 'px'; ctx.setTransform(s * d, 0, 0, s * d, 0, 0); }
+addEventListener('resize', resize); resize();
+
+let L, Rp, ball, sc, ai, state = 'menu', paused = false, serveT, trail = [];
+let net = null, role = null, online = false, lastSend = 0, remoteY = null, target = null;
+const keys = {}; let pointerY = null;
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code.startsWith('Arrow')) e.preventDefault(); if (e.code === 'KeyP' && state === 'play' && !online) paused = !paused; });
+addEventListener('keyup', e => keys[e.code] = false);
+const toY = e => { const r = cv.getBoundingClientRect(); return (e.clientY - r.top) / r.height * AH; };
+cv.addEventListener('pointermove', e => { pointerY = toY(e); });
+cv.addEventListener('pointerdown', e => { pointerY = toY(e); });
+cv.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+function rec() { const d = Store.get('pong'); const parts = []; if (d.w1 || d.w2 || d.w3) parts.push(`Перемоги над ШІ: легко ${d.w1 || 0} · середньо ${d.w2 || 0} · складно ${d.w3 || 0}`); if (d.onW || d.onL) parts.push(`онлайн ${d.onW || 0}:${d.onL || 0}`); $('rec').textContent = parts.join(' · '); }
+rec();
+document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+  const m = b.dataset.m;
+  if (m === 'online') return goOnline();
+  if (m === 'again') { if (net) { net.send({ t: 'again' }); if (role === 'host') start(0, true); else $('msg').textContent = 'Чекаємо на суперника…'; } return; }
+  if (net) { net.close(); net = null; }
+  online = false; start(+m);
+});
+function goOnline() {
+  if (net) { net.close(); net = null; }
+  Net.lobby('pong', {
+    onStart(conn, r) {
+      net = conn; role = r;
+      conn.on('pad', m => { remoteY = m.y; });
+      conn.on('st', m => { if (role !== 'guest') return; if (state !== 'play') { state = 'play'; $('ov').classList.add('hidden'); document.body.classList.add('playing'); } target = m; sc = m.s; L.y = m.ly; });
+      conn.on('fx', m => Sound.beep(...m.a));
+      conn.on('end', m => end(m.who));
+      conn.on('again', () => { if (role === 'host') start(0, true); });
+      start(0, true);
+    },
+  });
+}
+Net.onLeft = () => { net = null; online = false; state = 'menu'; document.body.classList.remove('playing'); $('againBtn').style.display = 'none'; $('msg').textContent = 'Суперник від’єднався.'; $('ov').classList.remove('hidden'); };
+
+function start(m, isOnline = false) {
+  ai = m; online = isOnline; L = { y: AH / 2 - PH / 2 }; Rp = { y: AH / 2 - PH / 2 }; sc = [0, 0]; remoteY = null; target = null;
+  serve(Math.random() < .5 ? 1 : -1); state = 'play'; paused = false; pointerY = null;
+  $('ov').classList.add('hidden'); document.body.classList.add('playing');
+}
+function serve(dir) { ball = { x: AW / 2, y: AH / 2, vx: 0, vy: 0, dir }; serveT = 1; trail = []; }
+function sfx(...a) { Sound.beep(...a); if (online && role === 'host' && net) net.send({ t: 'fx', a }); }
+const myPaddle = () => online && role === 'guest' ? Rp : L;
+
+function controls(dt) {
+  const sp = 520, p = myPaddle();
+  if (pointerY !== null && !keys.KeyW && !keys.KeyS && !keys.ArrowUp && !keys.ArrowDown) p.y += Math.max(-sp * dt * 2, Math.min(sp * dt * 2, pointerY - PH / 2 - p.y));
+  if (online) p.y += ((keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0)) * sp * dt;
+  else L.y += ((keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0)) * sp * dt;
+  p.y = Math.max(0, Math.min(AH - PH, p.y));
+}
+function update(dt) {
+  controls(dt);
+  if (online && role === 'guest') {
+    if (net && performance.now() - lastSend > 30) { net.send({ t: 'pad', y: Rp.y }); lastSend = performance.now(); }
+    if (target) { ball.x += (target.bx - ball.x) * .5; ball.y += (target.by - ball.y) * .5; }
+    trail.push({ x: ball.x, y: ball.y }); if (trail.length > 12) trail.shift();
+    return;
+  }
+  if (serveT > 0) { serveT -= dt; if (serveT <= 0) { const a = (Math.random() - .5) * .8; ball.vx = Math.cos(a) * 380 * ball.dir; ball.vy = Math.sin(a) * 380; } }
+  const sp = 520;
+  if (online) { if (remoteY !== null) Rp.y = remoteY; }
+  else if (ai) {
+    const react = [0, 230, 360, 520][ai], err = [0, 40, 20, 6][ai];
+    let ty0 = AH / 2;
+    if (ball.vx > 0) { let ty = ball.y + ball.vy * ((AW - 30 - ball.x) / ball.vx); while (ty < 0 || ty > AH) ty = ty < 0 ? -ty : 2 * AH - ty; ty0 = ty + Math.sin(performance.now() / 300) * err; }
+    const d = ty0 - (Rp.y + PH / 2); Rp.y += Math.sign(d) * Math.min(Math.abs(d), react * dt);
+  } else Rp.y += ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * sp * dt;
+  L.y = Math.max(0, Math.min(AH - PH, L.y)); Rp.y = Math.max(0, Math.min(AH - PH, Rp.y));
+  ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+  if (ball.y < 8) { ball.y = 8; ball.vy *= -1; sfx(300, .03, 'square', .02); }
+  if (ball.y > AH - 8) { ball.y = AH - 8; ball.vy *= -1; sfx(300, .03, 'square', .02); }
+  const paddle = (p, x, side) => {
+    if (side * ball.vx < 0) return;
+    if (Math.abs(ball.x - x) < PW / 2 + 8 && ball.y > p.y - 8 && ball.y < p.y + PH + 8) {
+      const rel = (ball.y - (p.y + PH / 2)) / (PH / 2), speed = Math.min(1100, Math.hypot(ball.vx, ball.vy) * 1.06);
+      ball.vx = Math.cos(rel) * speed * -side; ball.vy = Math.sin(rel) * speed; ball.x = x - side * (PW / 2 + 8);
+      sfx(side < 0 ? 520 : 440, .05, 'square', .04);
+    }
+  };
+  paddle(L, 30, -1); paddle(Rp, AW - 30, 1);
+  if (ball.x < -20) point(1); else if (ball.x > AW + 20) point(0);
+  trail.push({ x: ball.x, y: ball.y }); if (trail.length > 12) trail.shift();
+  if (online && net && performance.now() - lastSend > 25) { net.send({ t: 'st', bx: ball.x, by: ball.y, ly: L.y, s: sc }); lastSend = performance.now(); }
+}
+function point(who) {
+  sc[who]++; sfx(who === 0 ? 880 : 200, .2, 'triangle', .05);
+  if (sc[who] >= WIN) { if (online && net) { net.send({ t: 'st', bx: AW / 2, by: AH / 2, ly: L.y, s: sc }); net.send({ t: 'end', who }); } return end(who); }
+  serve(who === 0 ? 1 : -1);
+}
+function end(who) {
+  state = 'menu'; document.body.classList.remove('playing');
+  let m;
+  if (online) {
+    const mine = role === 'guest' ? 1 : 0, won = who === mine;
+    m = won ? '🎉 Перемога!' : 'Суперник переміг';
+    Store.update('pong', d => { d[won ? 'onW' : 'onL'] = (d[won ? 'onW' : 'onL'] || 0) + 1; });
+    if (won) Sound.chord([523, 659, 784, 1046]);
+    $('againBtn').style.display = '';
+  } else if (ai) {
+    if (who === 0) { Store.update('pong', d => d['w' + ai] = (d['w' + ai] || 0) + 1); m = '🎉 Перемога!'; Sound.chord([523, 659, 784, 1046]); } else m = 'Комп’ютер переміг';
+    $('againBtn').style.display = 'none';
+  } else { m = who === 0 ? 'Переміг лівий гравець!' : 'Переміг правий гравець!'; $('againBtn').style.display = 'none'; }
+  const d = Store.get('pong'); Store.setLabel('pong', `Перемоги над ШІ: ${(d.w1 || 0) + (d.w2 || 0) + (d.w3 || 0)}` + (d.onW || d.onL ? ` · онлайн ${d.onW || 0}:${d.onL || 0}` : ''));
+  $('msg').innerHTML = `<b>${m}</b> Рахунок ${sc[0]} : ${sc[1]}`; rec(); $('ov').classList.remove('hidden');
+}
+function draw() {
+  ctx.fillStyle = '#0d1029'; ctx.fillRect(0, 0, AW, AH);
+  ctx.setLineDash([12, 14]); ctx.strokeStyle = '#2a3166'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(AW / 2, 0); ctx.lineTo(AW / 2, AH); ctx.stroke(); ctx.setLineDash([]);
+  if (!ball) return;
+  ctx.fillStyle = '#2a3166'; ctx.font = '700 72px system-ui'; ctx.textAlign = 'center'; ctx.fillText(sc[0], AW / 2 - 80, 90); ctx.fillText(sc[1], AW / 2 + 80, 90);
+  if (online) { ctx.font = '600 16px system-ui'; ctx.fillStyle = '#9aa3c7'; ctx.fillText('ти', role === 'guest' ? AW - 30 : 30, 20); }
+  ctx.shadowBlur = 16; ctx.shadowColor = '#5cb8ff'; ctx.fillStyle = '#5cb8ff'; ctx.fillRect(30 - PW / 2, L.y, PW, PH);
+  ctx.shadowColor = '#ff6b9d'; ctx.fillStyle = '#ff6b9d'; ctx.fillRect(AW - 30 - PW / 2, Rp.y, PW, PH);
+  trail.forEach((t, i) => { ctx.globalAlpha = i / trail.length * .3; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(t.x, t.y, 7, 0, 7); ctx.fill(); });
+  ctx.globalAlpha = 1; ctx.shadowColor = '#fff'; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ball.x, ball.y, 8, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+  if (paused) { ctx.fillStyle = '#fff'; ctx.font = '700 40px system-ui'; ctx.fillText('Пауза', AW / 2, AH / 2); }
+}
+let last = performance.now();
+function loop(now) { const dt = Math.min(.025, (now - last) / 1000); last = now; if (state === 'play' && !paused) update(dt); draw(); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

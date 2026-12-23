@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Сапер</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 16px 60px; }
+  .top { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 12px; }
+  .top .btn { font-size: 14px; padding: 8px 16px; }
+  .top .btn.ghost.on { outline: 2px solid var(--accent); }
+  .hud { display: flex; gap: 26px; font-size: 18px; margin-bottom: 10px; align-items: center; }
+  .hud b { color: var(--gold); font-variant-numeric: tabular-nums; }
+  #board { display: grid; gap: 2px; background: #262c5c; padding: 2px; border-radius: 8px; touch-action: manipulation; }
+  .cell { width: var(--s); height: var(--s); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: calc(var(--s) * .55);
+    background: #3a4486; border-radius: 3px; cursor: pointer; }
+  .cell:hover { background: #4652a0; }
+  .cell.open { background: #151935; cursor: default; }
+  .cell.boom { background: var(--bad); }
+  .n1 { color: #5cb8ff; } .n2 { color: #4fd18b; } .n3 { color: #ff5d6c; } .n4 { color: #c58bff; } .n5 { color: #ff9f43; } .n6 { color: #4fd1d9; } .n7 { color: #fff; } .n8 { color: #9aa3c7; }
+  #msg { min-height: 26px; margin-top: 12px; font-size: 18px; }
+</style>
+</head>
+<body>
+<div class="top" id="modes"></div>
+<div class="hud"><span>Міни: <b id="left">0</b></span><span>Час: <b id="time">0</b></span><button class="btn ghost" id="flagMode" style="font-size:14px;padding:6px 14px">🚩 Режим прапорців: вимк</button></div>
+<div id="board"></div>
+<div id="msg"></div>
+<div class="hint touch-only">Дотик — відкрити · довге натискання — прапорець · дотик по відкритій цифрі відкриває сусідів</div>
+<div class="hint kb-only">Лівий клік — відкрити · правий клік — прапорець · клік по відкритій цифрі відкриває сусідів, якщо прапорців навколо рівно стільки, скільки показує цифра</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const MODES = [
+  { id: 'easy', name: 'Новачок', w: 9, h: 9, m: 10 },
+  { id: 'mid', name: 'Аматор', w: 16, h: 16, m: 40 },
+  { id: 'hard', name: 'Профі', w: 24, h: 16, m: 80 },
+];
+const $ = id => document.getElementById(id);
+let GW, GH;
+let mode = MODES[0], cells, mines, opened, flags, started, over, t0, timer, flagMode = false;
+
+MODES.forEach(m => {
+  const b = document.createElement('button'); b.className = 'btn ghost'; b.dataset.id = m.id;
+  b.onclick = () => { mode = m; newGame(); }; $('modes').appendChild(b);
+});
+function modeLabels() {
+  const d = Store.get('mines');
+  [...$('modes').children].forEach(b => { const m = MODES.find(x => x.id === b.dataset.id); b.classList.toggle('on', m === mode); b.textContent = m.name + (d[m.id] ? ` · ${d[m.id]} с` : ''); });
+}
+$('flagMode').onclick = () => { flagMode = !flagMode; $('flagMode').textContent = `🚩 Режим прапорців: ${flagMode ? 'увімк' : 'вимк'}`; };
+
+function newGame() {
+  GW = mode.w; GH = mode.h; if (innerHeight > innerWidth && GW > GH) [GW, GH] = [GH, GW];
+  clearInterval(timer); started = false; over = false; opened = 0; flags = 0;
+  const s = Math.max(18, Math.min(36, Math.floor(Math.min((innerWidth - 40) / GW, (innerHeight - 220) / GH)) - 2));
+  const board = $('board'); board.innerHTML = ''; board.style.setProperty('--s', s + 'px');
+  board.style.gridTemplateColumns = `repeat(${GW}, ${s}px)`;
+  cells = [];
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+    const el = document.createElement('div'); el.className = 'cell';
+    const c = { x, y, el, mine: false, n: 0, open: false, flag: false }; cells.push(c);
+    let lp = null;
+    el.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return; lp = setTimeout(() => { lp = null; c.lpDone = true; toggleFlag(c); if (navigator.vibrate) navigator.vibrate(30); }, 420); });
+    const cancel = () => { if (lp) { clearTimeout(lp); lp = null; } };
+    el.addEventListener('pointerup', cancel); el.addEventListener('pointercancel', cancel); el.addEventListener('pointerleave', cancel);
+    el.onclick = () => { if (c.lpDone) { c.lpDone = false; return; } flagMode ? toggleFlag(c) : click(c); };
+    el.oncontextmenu = e => { e.preventDefault(); toggleFlag(c); };
+    board.appendChild(el);
+  }
+  $('time').textContent = 0; $('msg').textContent = ''; $('left').textContent = mode.m; modeLabels();
+}
+const at = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH ? cells[y * GW + x] : null;
+const around = c => { const r = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) { const n = at(c.x + dx, c.y + dy); if (n) r.push(n); } return r; };
+function plant(first) {
+  const safe = new Set([first, ...around(first)]);
+  const pool = cells.filter(c => !safe.has(c));
+  for (let i = 0; i < mode.m; i++) { const j = i + Math.floor(Math.random() * (pool.length - i)); [pool[i], pool[j]] = [pool[j], pool[i]]; pool[i].mine = true; }
+  cells.forEach(c => c.n = around(c).filter(n => n.mine).length);
+  started = true; t0 = Date.now();
+  timer = setInterval(() => $('time').textContent = Math.floor((Date.now() - t0) / 1000), 250);
+}
+function click(c) {
+  if (over || c.flag) return;
+  if (!started) plant(c);
+  if (c.open) { // акорд
+    if (c.n && around(c).filter(n => n.flag).length === c.n) around(c).forEach(n => !n.open && !n.flag && reveal(n));
+  } else reveal(c);
+  check();
+}
+function reveal(c) {
+  if (over || c.open || c.flag) return;
+  if (c.mine) return lose(c);
+  const stack = [c];
+  while (stack.length) {
+    const k = stack.pop(); if (k.open || k.flag) continue;
+    k.open = true; opened++; k.el.className = 'cell open' + (k.n ? ' n' + k.n : ''); k.el.textContent = k.n || '';
+    if (!k.n) around(k).forEach(n => !n.open && stack.push(n));
+  }
+  Sound.beep(700, .03, 'triangle', .02);
+}
+function toggleFlag(c) {
+  if (over || c.open) return;
+  c.flag = !c.flag; flags += c.flag ? 1 : -1; c.el.textContent = c.flag ? '🚩' : '';
+  $('left').textContent = mode.m - flags; Sound.beep(c.flag ? 900 : 500, .04, 'square', .02);
+}
+function lose(c) {
+  over = true; clearInterval(timer);
+  cells.forEach(k => { if (k.mine && !k.flag) { k.el.textContent = '💣'; k.el.classList.add('open'); } if (!k.mine && k.flag) k.el.textContent = '❌'; });
+  c.el.classList.add('boom'); Sound.beep(80, .5, 'sawtooth', .07);
+  $('msg').innerHTML = '💥 Бум! <a href="#" id="re" style="color:var(--accent)">Зіграти ще</a>'; $('re').onclick = e => { e.preventDefault(); newGame(); };
+}
+function check() {
+  if (over || opened !== GW * GH - mode.m) return;
+  over = true; clearInterval(timer);
+  const sec = Math.floor((Date.now() - t0) / 1000);
+  cells.forEach(k => { if (k.mine) k.el.textContent = '🚩'; });
+  const isNew = Store.record('mines', mode.id, sec, true);
+  const d = Store.get('mines'); Store.setLabel('mines', 'Найкраще: ' + MODES.filter(m => d[m.id] !== undefined).map(m => `${m.name.toLowerCase()} ${d[m.id]} с`).join(', '));
+  Sound.chord([523, 659, 784, 1046]); modeLabels();
+  $('msg').innerHTML = `🎉 Перемога за ${sec} с${isNew ? ' — новий рекорд!' : ''} <a href="#" id="re" style="color:var(--accent)">Ще раз</a>`; $('re').onclick = e => { e.preventDefault(); newGame(); };
+}
+newGame();
+</script>
+</body>
+</html>

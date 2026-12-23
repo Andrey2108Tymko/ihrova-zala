@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Самоцвіти</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .hud { display: flex; gap: 22px; font-size: 17px; margin-bottom: 10px; align-items: center; }
+  .hud b { color: var(--gold); }
+  .bar { width: min(90vw, 520px); height: 10px; background: #1e2347; border-radius: 99px; overflow: hidden; margin-bottom: 12px; }
+  .bar div { height: 100%; width: 0; background: linear-gradient(90deg, #4fd18b, #ffd25e); transition: width .3s; }
+  canvas { border-radius: 14px; background: #121633; box-shadow: 0 0 0 2px #262c5c; touch-action: none; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="hud"><span>Рівень <b id="lv">1</b></span><span>Очки <b id="sc">0</b> / <span id="tg">0</span></span><span>Ходи <b id="mv">0</b></span></div>
+<div class="bar"><div id="prog"></div></div>
+<canvas id="c"></canvas>
+<div class="overlay" id="menu">
+  <h1>Самоцвіти</h1>
+  <p>Міняй сусідні камені місцями й збирай по три одного кольору в ряд. Якщо зібрати 4 і більше, з’явиться камінь-блискавка: він підриває весь свій рядок і стовпець. Набери потрібну кількість очок, поки не скінчилися ходи.</p>
+  <div class="levels" id="levels"></div>
+  <div class="hint">Клік по каменю, потім по сусідньому — або просто перетягни камінь</div>
+</div>
+<div class="overlay hidden" id="end">
+  <h1 id="endT"></h1>
+  <p id="endM"></p>
+  <div class="row"><button class="btn ghost" id="toMenu">До рівнів</button><button class="btn" id="again">Ще раз</button><button class="btn" id="next">Наступний</button></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const N = 8, LEVELS = 20;
+const COLORS = ['#ff5d6c', '#4fd18b', '#5cb8ff', '#ffd25e', '#c58bff', '#ff9f43'];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+let S;
+function resize() { S = Math.floor(Math.min(innerWidth - 24, innerHeight - 120, 560) / N); const d = devicePixelRatio || 1; cv.width = cv.height = S * N * d; cv.style.width = cv.style.height = S * N + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener('resize', resize); resize();
+
+let save = Store.get('match3', { unlocked: 1, done: {} });
+let grid, level, score, target, moves, ncol, sel = null, busy = false, popups = [], t = 0;
+const levelCfg = i => ({ moves: 18 + Math.floor(i / 3), target: 900 + i * 420, colors: i < 4 ? 5 : 6 });
+
+function showMenu() {
+  $('end').classList.add('hidden');
+  const box = $('levels'); box.innerHTML = '';
+  for (let i = 0; i < LEVELS; i++) {
+    const b = document.createElement('button'); b.textContent = i + 1;
+    b.disabled = i + 1 > save.unlocked; if (save.done[i]) b.classList.add('done');
+    b.onclick = () => start(i); box.appendChild(b);
+  }
+  $('menu').classList.remove('hidden');
+}
+const gem = c => ({ c, sp: false, oy: 0, scale: 1 });
+function start(i) {
+  level = i; const cfg = levelCfg(i); score = 0; target = cfg.target; moves = cfg.moves; ncol = cfg.colors; sel = null; busy = false;
+  do {
+    grid = [];
+    for (let y = 0; y < N; y++) { grid.push([]); for (let x = 0; x < N; x++) {
+      let c; do { c = Math.floor(Math.random() * ncol); } while ((x >= 2 && grid[y][x - 1].c === c && grid[y][x - 2].c === c) || (y >= 2 && grid[y - 1][x].c === c && grid[y - 2][x].c === c));
+      grid[y].push(gem(c));
+    } }
+  } while (!hasMove());
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) grid[y][x].oy = -(N - y + 2) * S;
+  $('menu').classList.add('hidden'); $('end').classList.add('hidden'); hud();
+}
+function hud() { $('lv').textContent = level + 1; $('sc').textContent = score; $('tg').textContent = target; $('mv').textContent = moves; $('prog').style.width = Math.min(100, score / target * 100) + '%'; }
+
+function findRuns() {
+  const runs = [];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N;) { let k = x; while (k < N && grid[y][k] && grid[y][x] && grid[y][k].c === grid[y][x].c) k++; if (k - x >= 3) runs.push(Array.from({ length: k - x }, (_, i) => [x + i, y])); x = Math.max(k, x + 1); }
+  for (let x = 0; x < N; x++) for (let y = 0; y < N;) { let k = y; while (k < N && grid[k][x] && grid[y][x] && grid[k][x].c === grid[y][x].c) k++; if (k - y >= 3) runs.push(Array.from({ length: k - y }, (_, i) => [x, y + i])); y = Math.max(k, y + 1); }
+  return runs;
+}
+function hasMove() {
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) for (const [dx, dy] of [[1, 0], [0, 1]]) {
+    const x2 = x + dx, y2 = y + dy; if (x2 >= N || y2 >= N) continue;
+    swap(x, y, x2, y2); const ok = findRuns().length > 0; swap(x, y, x2, y2); if (ok) return true;
+  }
+  return false;
+}
+function swap(x1, y1, x2, y2) { const tmp = grid[y1][x1]; grid[y1][x1] = grid[y2][x2]; grid[y2][x2] = tmp; }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function settle() { return new Promise(res => { const chk = () => { if (grid.every(r => r.every(g => !g || g.oy === 0))) res(); else requestAnimationFrame(chk); }; chk(); }); }
+
+async function trySwap(a, b) {
+  busy = true; sel = null;
+  swap(a[0], a[1], b[0], b[1]);
+  grid[a[1]][a[0]].oy = 0; grid[b[1]][b[0]].oy = 0;
+  if (!findRuns().length) {
+    Sound.beep(180, .08, 'square', .03); await wait(180); swap(a[0], a[1], b[0], b[1]); busy = false; return;
+  }
+  moves--; hud(); await resolve(b); busy = false; checkEnd();
+}
+async function resolve(focus) {
+  let combo = 1;
+  while (true) {
+    const runs = findRuns(); if (!runs.length) break;
+    const kill = new Set(), specials = [];
+    for (const run of runs) {
+      run.forEach(([x, y]) => kill.add(x + ',' + y));
+      if (run.length >= 4) {
+        const f = focus && run.find(([x, y]) => x === focus[0] && y === focus[1]);
+        specials.push({ pos: f || run[Math.floor(run.length / 2)], c: grid[run[0][1]][run[0][0]].c });
+      }
+    }
+    // блискавки: підривають рядок і стовпець
+    let grew = true;
+    while (grew) { grew = false; for (const k of [...kill]) { const [x, y] = k.split(',').map(Number); const g = grid[y][x]; if (g && g.sp && !g.fired) { g.fired = true; for (let i = 0; i < N; i++) { for (const kk of [i + ',' + y, x + ',' + i]) if (!kill.has(kk)) { kill.add(kk); grew = true; } } Sound.beep(90, .3, 'sawtooth', .06); } } }
+    const gained = kill.size * 10 * combo; score += gained;
+    let sx = 0, sy = 0; kill.forEach(k => { const [x, y] = k.split(',').map(Number); sx += x; sy += y; });
+    popups.push({ x: (sx / kill.size + .5) * S, y: (sy / kill.size + .5) * S, text: '+' + gained, life: 1 });
+    Sound.beep(400 + combo * 120, .1, 'triangle', .05);
+    // анімація зникнення
+    kill.forEach(k => { const [x, y] = k.split(',').map(Number); if (grid[y][x]) grid[y][x].dying = true; });
+    await wait(200);
+    kill.forEach(k => { const [x, y] = k.split(',').map(Number); grid[y][x] = null; });
+    for (const s of specials) { const [x, y] = s.pos; const g = gem(s.c); g.sp = true; grid[y][x] = g; }
+    // падіння
+    for (let x = 0; x < N; x++) {
+      let w = N - 1;
+      for (let y = N - 1; y >= 0; y--) if (grid[y][x]) { const g = grid[y][x]; grid[y][x] = null; g.oy += (y - w) * S; grid[w][x] = g; w--; }
+      for (let y = w; y >= 0; y--) { const g = gem(Math.floor(Math.random() * ncol)); g.oy = -(w + 1) * S - 10; grid[y][x] = g; }
+    }
+    hud(); await settle(); combo++; focus = null;
+  }
+  if (!hasMove()) { popups.push({ x: N * S / 2, y: N * S / 2, text: 'Перемішую…', life: 1.4 }); await wait(500); start2shuffle(); await settle(); await resolve(null); }
+}
+function start2shuffle() {
+  const all = grid.flat(); do { for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; } for (let i = 0; i < all.length; i++) { grid[Math.floor(i / N)][i % N] = all[i]; all[i].oy = -S * 2; } } while (!hasMove());
+}
+function checkEnd() {
+  if (score >= target) {
+    save = Store.get('match3', { unlocked: 1, done: {} });
+    save.unlocked = Math.max(save.unlocked, Math.min(LEVELS, level + 2)); save.done[level] = Math.max(save.done[level] || 0, score);
+    save.label = `Пройдено ${Object.keys(save.done).length} з ${LEVELS}`; Store.set('match3', save);
+    Sound.chord([523, 659, 784, 1046]);
+    $('endT').textContent = 'Рівень пройдено!'; $('endM').innerHTML = `Очки: <b>${score}</b>, залишилося ходів: ${moves}`;
+    $('next').style.display = level < LEVELS - 1 ? '' : 'none'; $('end').classList.remove('hidden');
+  } else if (moves <= 0) {
+    Sound.beep(150, .4, 'sawtooth', .05);
+    $('endT').textContent = 'Ходи скінчилися'; $('endM').innerHTML = `Забракло ${target - score} очок. Спробуй ще раз!`;
+    $('next').style.display = 'none'; $('end').classList.remove('hidden');
+  }
+}
+$('again').onclick = () => start(level); $('next').onclick = () => start(level + 1); $('toMenu').onclick = showMenu;
+
+// введення
+let down = null;
+const cellAt = e => { const r = cv.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) / S), Math.floor((e.clientY - r.top) / S)]; };
+cv.addEventListener('pointerdown', e => {
+  if (busy || !grid || moves <= 0 || score >= target) return;
+  const [x, y] = cellAt(e); if (x < 0 || y < 0 || x >= N || y >= N) return;
+  if (sel && Math.abs(sel[0] - x) + Math.abs(sel[1] - y) === 1) { trySwap(sel, [x, y]); return; }
+  sel = [x, y]; down = { x: e.clientX, y: e.clientY, cell: [x, y] };
+});
+cv.addEventListener('pointermove', e => {
+  if (!down || busy) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.max(Math.abs(dx), Math.abs(dy)) < S * .4) return;
+  const [x, y] = down.cell, b = Math.abs(dx) > Math.abs(dy) ? [x + Math.sign(dx), y] : [x, y + Math.sign(dy)];
+  down = null; if (b[0] >= 0 && b[1] >= 0 && b[0] < N && b[1] < N) trySwap([x, y], b);
+});
+addEventListener('pointerup', () => down = null);
+
+function shape(i, cx, cy, r) {
+  ctx.beginPath();
+  if (i === 0) ctx.arc(cx, cy, r, 0, 7);
+  else if (i === 1) { ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy); ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r, cy); }
+  else if (i === 2) ctx.roundRect(cx - r * .85, cy - r * .85, r * 1.7, r * 1.7, r * .3);
+  else if (i === 3) { for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * .5 : r; ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); } }
+  else if (i === 4) { for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); } }
+  else { ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy + r * .8); ctx.lineTo(cx - r, cy + r * .8); }
+  ctx.closePath();
+}
+function draw(dt) {
+  ctx.clearRect(0, 0, N * S, N * S);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { ctx.fillStyle = (x + y) % 2 ? '#161b3d' : '#1a2046'; ctx.fillRect(x * S, y * S, S, S); }
+  if (!grid) return;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const g = grid[y][x]; if (!g) continue;
+    if (g.oy < 0) g.oy = Math.min(0, g.oy + dt * S * 14); else if (g.oy > 0) g.oy = Math.max(0, g.oy - dt * S * 14);
+    if (g.dying) g.scale = Math.max(0, g.scale - dt * 6);
+    if (g.oy < -S * N) continue;
+    const cx = (x + .5) * S, cy = (y + .5) * S + g.oy, r = S * .36 * g.scale;
+    if (sel && sel[0] === x && sel[1] === y && !busy) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.strokeRect(x * S + 3, y * S + 3, S - 6, S - 6); }
+    ctx.fillStyle = COLORS[g.c]; shape(g.c, cx, cy, r); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.arc(cx - r * .3, cy - r * .35, r * .22, 0, 7); ctx.fill();
+    if (g.sp) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.shadowColor = '#fff'; ctx.shadowBlur = 10 + Math.sin(t * 8) * 6; ctx.beginPath(); ctx.moveTo(cx + r * .2, cy - r * .7); ctx.lineTo(cx - r * .25, cy + r * .05); ctx.lineTo(cx + r * .2, cy + r * .05); ctx.lineTo(cx - r * .2, cy + r * .7); ctx.stroke(); ctx.shadowBlur = 0; }
+  }
+  for (const p of popups) { p.life -= dt; p.y -= dt * 40; ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2)); ctx.fillStyle = '#fff'; ctx.font = `700 ${S * .45}px system-ui`; ctx.textAlign = 'center'; ctx.fillText(p.text, p.x, p.y); }
+  ctx.globalAlpha = 1; popups = popups.filter(p => p.life > 0);
+}
+let last = performance.now();
+function loop(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; t += dt; draw(dt); requestAnimationFrame(loop); }
+showMenu(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>

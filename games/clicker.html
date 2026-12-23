@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Шахта</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 24px 16px 70px; }
+  .wrap { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(280px, 380px); gap: 24px; width: min(1000px, 100%); }
+  @media (max-width: 720px) { .wrap { grid-template-columns: 1fr; } }
+  .main { text-align: center; }
+  .gold { font-size: clamp(34px, 6vw, 54px); font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+  .rate { color: var(--muted); margin-bottom: 20px; }
+  #rock { width: 220px; height: 220px; border-radius: 50%; border: 0; cursor: pointer; font-size: 110px; position: relative;
+    background: radial-gradient(circle at 35% 30%, #8a8fb0, #4a4f72 60%, #2d3150); box-shadow: 0 10px 0 #1d2040, 0 20px 50px rgba(0,0,0,.5); transition: transform .06s; }
+  #rock:active { transform: scale(.94) translateY(4px); box-shadow: 0 6px 0 #1d2040; }
+  .float { position: fixed; pointer-events: none; font-weight: 800; color: var(--gold); animation: up .9s ease-out forwards; font-size: 20px; }
+  @keyframes up { to { transform: translateY(-70px); opacity: 0; } }
+  .shop h2 { margin: 0 0 10px; font-size: 18px; color: var(--muted); font-weight: 600; }
+  .item { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; background: var(--panel); border: 1px solid #262c5c; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; text-align: left; color: var(--text); font: inherit; width: 100%; }
+  .item:hover:not(:disabled) { background: var(--panel2); }
+  .item:disabled { opacity: .45; cursor: default; }
+  .item .ic { font-size: 30px; text-align: center; }
+  .item small { color: var(--muted); display: block; font-size: 12px; }
+  .item .cnt { font-size: 22px; font-weight: 800; color: #5a6399; }
+  .item .price { color: var(--gold); font-size: 13px; font-weight: 600; }
+  .stats { margin-top: 24px; font-size: 13px; color: var(--muted); line-height: 1.7; }
+  .reset { margin-top: 10px; background: none; border: 1px solid #3a4170; color: var(--muted); border-radius: 8px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="main">
+    <div class="gold" id="gold">0</div>
+    <div class="rate" id="rate">0 золота за секунду</div>
+    <button id="rock" aria-label="Копати">⛏️</button>
+    <div class="stats" id="stats"></div>
+    <div id="offline" style="color:var(--good);margin-top:10px"></div>
+    <button class="reset" id="reset">Почати заново</button>
+  </div>
+  <div class="shop"><h2>Покращення</h2><div id="shop"></div></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const ITEMS = [
+  { id: 'pick', name: 'Гостре кайло', icon: '⛏️', desc: '+1 золото за клік', base: 15, click: 1 },
+  { id: 'miner', name: 'Шахтар', icon: '👷', desc: '+1 за секунду', base: 25, sec: 1 },
+  { id: 'cart', name: 'Вагонетка', icon: '🛒', desc: '+6 за секунду', base: 180, sec: 6 },
+  { id: 'gloves', name: 'Рукавиці сили', icon: '🧤', desc: '+8 за клік', base: 600, click: 8 },
+  { id: 'drill', name: 'Бур', icon: '🔩', desc: '+35 за секунду', base: 1600, sec: 35 },
+  { id: 'dynamite', name: 'Динаміт', icon: '🧨', desc: '+150 за секунду', base: 9000, sec: 150 },
+  { id: 'robot', name: 'Робот-копач', icon: '🤖', desc: '+700 за секунду', base: 55000, sec: 700 },
+  { id: 'magic', name: 'Чарівне кайло', icon: '✨', desc: '+300 за клік', base: 120000, click: 300 },
+  { id: 'portal', name: 'Портал у гору', icon: '🌀', desc: '+4000 за секунду', base: 400000, sec: 4000 },
+  { id: 'dragon', name: 'Дракон-старатель', icon: '🐉', desc: '+25000 за секунду', base: 3000000, sec: 25000 },
+];
+const $ = id => document.getElementById(id);
+const DEF = { gold: 0, total: 0, clicks: 0, own: {}, saved: Date.now() };
+let st = Store.get('clicker', DEF); st.own = st.own || {};
+
+const fmt = n => n < 1e4 ? Math.floor(n).toLocaleString('uk') : n < 1e6 ? (n / 1e3).toFixed(1) + ' тис' : n < 1e9 ? (n / 1e6).toFixed(2) + ' млн' : (n / 1e9).toFixed(2) + ' млрд';
+const cost = it => Math.ceil(it.base * Math.pow(1.15, st.own[it.id] || 0));
+const perClick = () => 1 + ITEMS.reduce((a, it) => a + (it.click || 0) * (st.own[it.id] || 0), 0);
+const perSec = () => ITEMS.reduce((a, it) => a + (it.sec || 0) * (st.own[it.id] || 0), 0);
+
+// дохід, поки гру було закрито (до 2 годин, половина швидкості)
+const away = Math.min(7200, (Date.now() - (st.saved || Date.now())) / 1000);
+if (away > 30 && perSec() > 0) { const g = perSec() * away * .5; st.gold += g; st.total += g; $('offline').textContent = `Поки тебе не було, шахтарі видобули ${fmt(g)} золота`; }
+
+function persist() { st.saved = Date.now(); st.label = `Золото: ${fmt(st.gold)} · ${fmt(perSec())}/с`; Store.set('clicker', st); }
+function buildShop() {
+  $('shop').innerHTML = '';
+  ITEMS.forEach(it => {
+    const b = document.createElement('button'); b.className = 'item'; b.dataset.id = it.id;
+    b.onclick = () => { const c = cost(it); if (st.gold >= c) { st.gold -= c; st.own[it.id] = (st.own[it.id] || 0) + 1; Sound.beep(700, .06, 'triangle', .04); render(); persist(); } };
+    $('shop').appendChild(b);
+  });
+}
+function render() {
+  $('gold').textContent = fmt(st.gold);
+  $('rate').textContent = `${fmt(perSec())} золота за секунду · ${fmt(perClick())} за клік`;
+  const maxSeen = Math.max(...ITEMS.map((it, i) => (st.own[it.id] || st.total >= it.base * .5) ? i : 0));
+  [...$('shop').children].forEach((b, i) => {
+    const it = ITEMS[i], hidden = i > maxSeen + 1;
+    b.style.display = hidden ? 'none' : '';
+    b.disabled = st.gold < cost(it);
+    const known = i <= maxSeen;
+    b.innerHTML = `<span class="ic">${known ? it.icon : '❔'}</span><span>${known ? it.name : '???'}<small>${it.desc}</small><span class="price">${fmt(cost(it))} 💰</span></span><span class="cnt">${st.own[it.id] || ''}</span>`;
+  });
+  $('stats').innerHTML = `Усього видобуто: ${fmt(st.total)}<br>Кліків: ${st.clicks.toLocaleString('uk')}`;
+}
+$('rock').addEventListener('click', e => {
+  const g = perClick(); st.gold += g; st.total += g; st.clicks++;
+  const f = document.createElement('div'); f.className = 'float'; f.textContent = '+' + fmt(g);
+  f.style.left = (e.clientX || innerWidth / 2) - 20 + 'px'; f.style.top = (e.clientY || innerHeight / 2) - 20 + 'px';
+  document.body.appendChild(f); setTimeout(() => f.remove(), 900);
+  Sound.beep(300 + Math.random() * 200, .04, 'square', .02); render();
+});
+$('reset').onclick = () => { if (confirm('Точно почати заново? Усе золото й покращення зникнуть.')) { st = { ...DEF, own: {}, saved: Date.now() }; persist(); render(); } };
+buildShop(); render();
+let last = performance.now();
+setInterval(() => { const now = performance.now(), dt = (now - last) / 1000; last = now; const g = perSec() * dt; st.gold += g; st.total += g; render(); }, 100);
+setInterval(persist, 3000);
+addEventListener('beforeunload', persist);
+addEventListener('pagehide', persist);
+document.addEventListener('visibilitychange', persist);
+</script>
+</body>
+</html>

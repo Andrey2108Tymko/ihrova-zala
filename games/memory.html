@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Пари</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 16px 60px; }
+  .top { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 12px; }
+  .top .btn { font-size: 14px; padding: 8px 16px; }
+  .top .btn.on { outline: 2px solid var(--accent); }
+  .hud { display: flex; gap: 26px; font-size: 18px; margin-bottom: 14px; }
+  .hud b { color: var(--gold); }
+  #board { display: grid; gap: 10px; }
+  .card { width: var(--s); height: calc(var(--s) * 1.2); perspective: 600px; cursor: pointer; }
+  .inner { position: relative; width: 100%; height: 100%; transition: transform .35s; transform-style: preserve-3d; }
+  .card.up .inner, .card.done .inner { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; border-radius: 12px; backface-visibility: hidden; display: flex; align-items: center; justify-content: center; }
+  .back { background: linear-gradient(135deg, #3a4486, #5a3a86); border: 2px solid #4a55a0; }
+  .back::after { content: "?"; font-size: calc(var(--s) * .4); color: rgba(255,255,255,.25); font-weight: 800; }
+  .front { background: #f4f1ff; transform: rotateY(180deg); font-size: calc(var(--s) * .55); }
+  .card.done .front { background: #c9f5dc; }
+  #msg { min-height: 28px; margin-top: 16px; font-size: 18px; }
+</style>
+</head>
+<body>
+<div class="top" id="modes"></div>
+<div class="hud"><span>Ходи: <b id="mv">0</b></span><span>Пари: <b id="pr">0</b></span><span>Час: <b id="tm">0</b></span></div>
+<div id="board"></div>
+<div id="msg"></div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const ICONS = ['🐶', '🐱', '🦊', '🐼', '🐸', '🐙', '🦄', '🐢', '🦁', '🐧', '🐝', '🦋', '🍉', '🍒', '🍕', '🚀', '⚽', '🎸'];
+const MODES = [{ id: 'small', name: '4 × 3', c: 4, r: 3 }, { id: 'mid', name: '4 × 4', c: 4, r: 4 }, { id: 'big', name: '6 × 5', c: 6, r: 5 }, { id: 'huge', name: '6 × 6', c: 6, r: 6 }];
+const $ = id => document.getElementById(id);
+let mode = MODES[1], open = [], moves, pairs, lock = false, t0, timer;
+MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.dataset.id = m.id; b.onclick = () => { mode = m; newGame(); }; $('modes').appendChild(b); });
+function labels() {
+  const d = Store.get('memory');
+  [...$('modes').children].forEach(b => { const m = MODES.find(x => x.id === b.dataset.id); b.classList.toggle('on', m === mode); b.textContent = m.name + (d[m.id] ? ` · ${d[m.id]} ход.` : ''); });
+}
+function newGame() {
+  clearInterval(timer); t0 = null; moves = 0; pairs = 0; open = []; lock = false;
+  const n = mode.c * mode.r / 2, icons = ICONS.slice().sort(() => Math.random() - .5).slice(0, n), deck = [...icons, ...icons];
+  for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+  const s = Math.floor(Math.min(110, (innerWidth - 40) / mode.c - 10, (innerHeight - 220) / (mode.r * 1.2) - 10));
+  const b = $('board'); b.innerHTML = ''; b.style.gridTemplateColumns = `repeat(${mode.c}, ${s}px)`; b.style.setProperty('--s', s + 'px');
+  deck.forEach(icon => {
+    const el = document.createElement('div'); el.className = 'card'; el.innerHTML = `<div class="inner"><div class="face back"></div><div class="face front">${icon}</div></div>`;
+    el.onclick = () => flip(el, icon); b.appendChild(el);
+  });
+  $('msg').textContent = ''; hud(); $('tm').textContent = 0; labels();
+}
+function hud() { $('mv').textContent = moves; $('pr').textContent = `${pairs} / ${mode.c * mode.r / 2}`; }
+function flip(el, icon) {
+  if (lock || el.classList.contains('up') || el.classList.contains('done')) return;
+  if (!t0) { t0 = Date.now(); timer = setInterval(() => $('tm').textContent = Math.floor((Date.now() - t0) / 1000), 250); }
+  el.classList.add('up'); open.push({ el, icon }); Sound.beep(600, .04, 'triangle', .03);
+  if (open.length < 2) return;
+  moves++; hud();
+  const [a, b] = open; open = [];
+  if (a.icon === b.icon) {
+    setTimeout(() => { a.el.classList.add('done'); b.el.classList.add('done'); }, 300);
+    pairs++; hud(); Sound.beep(990, .1, 'triangle', .05);
+    if (pairs === mode.c * mode.r / 2) win();
+  } else {
+    lock = true; setTimeout(() => { a.el.classList.remove('up'); b.el.classList.remove('up'); lock = false; }, 800);
+  }
+}
+function win() {
+  clearInterval(timer); const sec = Math.floor((Date.now() - t0) / 1000);
+  const isNew = Store.record('memory', mode.id, moves, true);
+  const d = Store.get('memory'); Store.setLabel('memory', 'Найкраще: ' + MODES.filter(m => d[m.id]).map(m => `${m.name} — ${d[m.id]} ход.`).join(', '));
+  setTimeout(() => Sound.chord([523, 659, 784, 1046]), 300); labels();
+  $('msg').innerHTML = `🎉 Усі пари знайдено: ${moves} ходів за ${sec} с${isNew ? ' — новий рекорд!' : ''} <a href="#" id="re" style="color:var(--accent)">Ще раз</a>`;
+  $('re').onclick = e => { e.preventDefault(); newGame(); };
+}
+newGame();
+</script>
+</body>
+</html>

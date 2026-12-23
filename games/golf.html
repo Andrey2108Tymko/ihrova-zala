@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Міні-гольф</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .hud { display: flex; gap: 22px; font-size: 17px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  .hud b { color: var(--gold); }
+  .hud .btn { font-size: 13px; padding: 6px 14px; }
+  canvas { border-radius: 14px; box-shadow: 0 0 0 8px #5b3d2e; touch-action: none; cursor: crosshair; }
+</style>
+</head>
+<body>
+<div class="hud"><span>Лунка <b id="hn">1</b>/9</span><span>Пар <b id="par">2</b></span><span>Удари <b id="st">0</b></span><span id="bestEl"></span><button class="btn ghost" id="lv">Лунки</button></div>
+<canvas id="c"></canvas>
+<div class="overlay" id="menu">
+  <h1>Міні-гольф</h1>
+  <p>Відтягни м’яч назад, як рогатку, і відпусти. Що далі тягнеш, то сильніший удар. На піску м’яч сильно гальмує, а якщо він упаде у воду, отримаєш штрафний удар. Пар — це кількість ударів, за яку лунку проходить добрий гравець.</p>
+  <div class="levels" id="levels"></div>
+  <div class="hint" id="total"></div>
+</div>
+<div class="overlay hidden" id="win">
+  <h1 id="wt"></h1><p id="wm"></p>
+  <div class="row"><button class="btn ghost" id="toMenu">Лунки</button><button class="btn ghost" id="again">Ще раз</button><button class="btn" id="next">Наступна</button></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const AW = 800, AH = 500, BR = 8, HR = 13;
+// w — стіни, s — пісок, x — вода
+const HOLES = [
+  { par: 2, start: [120, 250], hole: [680, 250], w: [], s: [], x: [] },
+  { par: 3, start: [100, 400], hole: [700, 100], w: [[380, 0, 40, 320]], s: [], x: [] },
+  { par: 3, start: [100, 100], hole: [700, 400], w: [[250, 150, 40, 350], [500, 0, 40, 350]], s: [], x: [] },
+  { par: 2, start: [100, 250], hole: [700, 250], w: [[400, 0, 30, 130], [400, 370, 30, 130]], s: [[260, 140, 140, 220], [600, 330, 200, 170]], x: [] },
+  { par: 2, start: [100, 250], hole: [700, 250], w: [], s: [], x: [[280, 0, 240, 205], [280, 295, 240, 205]] },
+  { par: 4, start: [100, 440], hole: [720, 440], w: [[200, 0, 30, 380], [400, 120, 30, 380], [600, 0, 30, 380]], s: [], x: [] },
+  { par: 3, start: [100, 250], hole: [610, 250], w: [[520, 160, 160, 20], [520, 320, 160, 20], [660, 160, 20, 180], [300, 200, 60, 100]], s: [[420, 0, 80, 150]], x: [] },
+  { par: 3, start: [90, 250], hole: [710, 250], w: [[560, 210, 20, 80]], s: [], x: [[230, 110, 300, 280]] },
+  { par: 4, start: [90, 90], hole: [710, 430], w: [[200, 150, 30, 350], [500, 0, 30, 260]], s: [[540, 330, 120, 170]], x: [[260, 0, 220, 110], [300, 380, 160, 120]] },
+];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), $ = id => document.getElementById(id);
+let sc = 1;
+let TR = false, DPR = 1;
+function resize() { TR = IS_TOUCH && innerHeight > innerWidth; const fw = TR ? AH : AW, fh = TR ? AW : AH; sc = Math.min((innerWidth - 40) / fw, (innerHeight - 110) / fh); const d = DPR = devicePixelRatio || 1; cv.width = fw * sc * d; cv.height = fh * sc * d; cv.style.width = fw * sc + 'px'; cv.style.height = fh * sc + 'px'; if (TR) ctx.setTransform(0, sc * d, sc * d, 0, 0, 0); else ctx.setTransform(sc * d, 0, 0, sc * d, 0, 0); }
+addEventListener('resize', resize); resize();
+
+let save = Store.get('golf', { unlocked: 1, best: {} });
+let hi, H, ball, strokes, aim = null, state = 'menu', lastSafe, sinkT = 0, splash = 0;
+function showMenu() {
+  state = 'menu'; $('win').classList.add('hidden');
+  const box = $('levels'); box.innerHTML = '';
+  HOLES.forEach((h, i) => { const b = document.createElement('button'); b.textContent = i + 1; b.disabled = i + 1 > save.unlocked; if (save.best[i]) { b.classList.add('done'); b.title = `Найкращий результат: ${save.best[i]} (пар ${h.par})`; } b.onclick = () => load(i); box.appendChild(b); });
+  const done = Object.keys(save.best).length;
+  $('total').textContent = done === HOLES.length ? `Найкращий рахунок за всі лунки: ${Object.values(save.best).reduce((a, b) => a + b, 0)} (пар ${HOLES.reduce((a, h) => a + h.par, 0)})` : '';
+  $('menu').classList.remove('hidden');
+}
+function load(i) {
+  hi = i; H = HOLES[i]; ball = { x: H.start[0], y: H.start[1], vx: 0, vy: 0 }; lastSafe = [...H.start]; strokes = 0; sinkT = 0; state = 'play';
+  $('menu').classList.add('hidden'); $('win').classList.add('hidden'); hud();
+}
+function hud() { $('hn').textContent = hi + 1; $('par').textContent = H.par; $('st').textContent = strokes; $('bestEl').innerHTML = save.best[hi] ? `Рекорд <b>${save.best[hi]}</b>` : ''; }
+const inR = (x, y, r, pad = 0) => x > r[0] - pad && x < r[0] + r[2] + pad && y > r[1] - pad && y < r[1] + r[3] + pad;
+const moving = () => Math.hypot(ball.vx, ball.vy) > 4;
+
+const pt = e => { const r = cv.getBoundingClientRect(), a = (e.clientX - r.left) / sc, b = (e.clientY - r.top) / sc; return TR ? [b, a] : [a, b]; };
+cv.addEventListener('pointerdown', e => { if (state !== 'play' || moving() || sinkT) return; aim = pt(e); cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (aim) aim = pt(e); });
+cv.addEventListener('pointerup', e => {
+  if (!aim) return;
+  const dx = ball.x - aim[0], dy = ball.y - aim[1], d = Math.hypot(dx, dy); aim = null;
+  if (d < 10) return;
+  const p = Math.min(d, 160) / 160 * 900;
+  ball.vx = dx / d * p; ball.vy = dy / d * p; lastSafe = [ball.x, ball.y]; strokes++; hud();
+  Sound.beep(200 + p / 4, .06, 'triangle', .05);
+});
+
+function collide(r) {
+  const cx = Math.max(r[0], Math.min(ball.x, r[0] + r[2])), cy = Math.max(r[1], Math.min(ball.y, r[1] + r[3]));
+  const dx = ball.x - cx, dy = ball.y - cy, d = Math.hypot(dx, dy);
+  if (d >= BR || d === 0) return false;
+  const nx = dx / d, ny = dy / d; ball.x = cx + nx * BR; ball.y = cy + ny * BR;
+  const dot = ball.vx * nx + ball.vy * ny; if (dot < 0) { ball.vx -= 2 * dot * nx * .85; ball.vy -= 2 * dot * ny * .85; Sound.beep(160, .03, 'square', .03); }
+  return true;
+}
+function update(dt) {
+  if (sinkT) { sinkT -= dt; if (sinkT <= 0) { sinkT = 0; finish(); } return; }
+  if (splash > 0) splash -= dt;
+  const steps = 6;
+  for (let k = 0; k < steps; k++) {
+    const h = dt / steps;
+    ball.x += ball.vx * h; ball.y += ball.vy * h;
+    if (ball.x < BR) { ball.x = BR; ball.vx = Math.abs(ball.vx) * .85; } if (ball.x > AW - BR) { ball.x = AW - BR; ball.vx = -Math.abs(ball.vx) * .85; }
+    if (ball.y < BR) { ball.y = BR; ball.vy = Math.abs(ball.vy) * .85; } if (ball.y > AH - BR) { ball.y = AH - BR; ball.vy = -Math.abs(ball.vy) * .85; }
+    for (const w of H.w) collide(w);
+  }
+  const inSand = H.s.some(r => inR(ball.x, ball.y, r));
+  const sp = Math.hypot(ball.vx, ball.vy), fr = (inSand ? 700 : 170) * dt;
+  if (sp <= fr) { ball.vx = ball.vy = 0; } else { ball.vx *= (sp - fr) / sp; ball.vy *= (sp - fr) / sp; }
+  if (H.x.some(r => inR(ball.x, ball.y, r))) {
+    strokes++; hud(); splash = .6; Sound.beep(120, .3, 'sine', .07);
+    ball.x = lastSafe[0]; ball.y = lastSafe[1]; ball.vx = ball.vy = 0;
+  }
+  const dh = Math.hypot(ball.x - H.hole[0], ball.y - H.hole[1]);
+  if (dh < HR && sp < 520) { ball.vx = ball.vy = 0; ball.x = H.hole[0]; ball.y = H.hole[1]; sinkT = .5; Sound.chord([660, 990]); }
+  else if (dh < HR + 10 && sp < 520 && sp > 0) { ball.vx += (H.hole[0] - ball.x) * 3 * dt; ball.vy += (H.hole[1] - ball.y) * 3 * dt; }
+}
+function finish() {
+  state = 'won';
+  save = Store.get('golf', { unlocked: 1, best: {} });
+  const prev = save.best[hi]; if (!prev || strokes < prev) save.best[hi] = strokes;
+  save.unlocked = Math.max(save.unlocked, Math.min(HOLES.length, hi + 2));
+  const done = Object.keys(save.best).length;
+  save.label = `Лунок: ${done} з ${HOLES.length}` + (done === HOLES.length ? ` · рахунок ${Object.values(save.best).reduce((a, b) => a + b, 0)}` : '');
+  Store.set('golf', save);
+  const diff = strokes - H.par, names = { '-3': 'Альбатрос!', '-2': 'Ігл!', '-1': 'Берді!', '0': 'Пар', '1': 'Богі', '2': 'Дабл-богі' };
+  $('wt').textContent = strokes === 1 ? 'У лунку з одного удару!' : (names[diff] || `+${diff}`);
+  $('wm').innerHTML = `Ударів: <b>${strokes}</b> (пар ${H.par})${prev ? ` · рекорд ${Math.min(prev, strokes)}` : ''}` + (hi === HOLES.length - 1 ? '<br>Це остання лунка!' : '');
+  $('next').style.display = hi < HOLES.length - 1 ? '' : 'none'; $('win').classList.remove('hidden');
+}
+$('next').onclick = () => load(hi + 1); $('again').onclick = () => load(hi); $('toMenu').onclick = showMenu; $('lv').onclick = showMenu;
+
+function draw(t) {
+  ctx.fillStyle = '#3fae5a'; ctx.fillRect(0, 0, AW, AH);
+  ctx.fillStyle = '#46b862'; for (let x = 0; x < AW; x += 50) ctx.fillRect(x, 0, 25, AH);
+  if (!H) return;
+  for (const r of H.x) { ctx.fillStyle = '#2f7fd6'; ctx.beginPath(); ctx.roundRect(...r, 18); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 2; for (let i = 0; i < 3; i++) { const y = r[1] + r[3] * (i + 1) / 4; ctx.beginPath(); for (let x = r[0] + 10; x < r[0] + r[2] - 10; x += 4) ctx.lineTo(x, y + Math.sin(x / 12 + t * 2 + i) * 3); ctx.stroke(); } }
+  for (const r of H.s) { ctx.fillStyle = '#e3cf8f'; ctx.beginPath(); ctx.roundRect(...r, 24); ctx.fill(); }
+  for (const r of H.w) { ctx.fillStyle = '#7a5236'; ctx.fillRect(...r); ctx.fillStyle = '#93663f'; ctx.fillRect(r[0], r[1], r[2], 5); }
+  ctx.fillStyle = '#123'; ctx.beginPath(); ctx.arc(H.hole[0], H.hole[1], HR, 0, 7); ctx.fill();
+  ctx.fillStyle = '#eee'; ctx.fillRect(H.hole[0] - 1, H.hole[1] - 56, 3, 56);
+  ctx.fillStyle = '#ff5d6c'; ctx.beginPath(); ctx.moveTo(H.hole[0] + 2, H.hole[1] - 56); ctx.lineTo(H.hole[0] + 28 + Math.sin(t * 5) * 2, H.hole[1] - 47); ctx.lineTo(H.hole[0] + 2, H.hole[1] - 38); ctx.fill();
+  if (aim) {
+    const dx = ball.x - aim[0], dy = ball.y - aim[1], d = Math.hypot(dx, dy), p = Math.min(d, 160) / 160;
+    if (d > 10) { ctx.strokeStyle = `hsl(${120 - p * 120},90%,60%)`; ctx.lineWidth = 4; ctx.setLineDash([8, 8]); ctx.beginPath(); ctx.moveTo(ball.x, ball.y); ctx.lineTo(ball.x + dx / d * p * 180, ball.y + dy / d * p * 180); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  const r = sinkT ? BR * sinkT * 2 : BR;
+  ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.arc(ball.x + 2, ball.y + 3, r, 0, 7); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ball.x, ball.y, r, 0, 7); ctx.fill();
+  if (splash > 0) { ctx.save(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = '#fff'; ctx.font = '700 22px system-ui'; ctx.textAlign = 'center'; ctx.fillText('Бульк! +1 удар', cv.width / DPR / 2, 40); ctx.restore(); }
+}
+let last = performance.now();
+function loop(now) { const dt = Math.min(.033, (now - last) / 1000); last = now; if (state === 'play') update(dt); draw(now / 1000); requestAnimationFrame(loop); }
+showMenu(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
