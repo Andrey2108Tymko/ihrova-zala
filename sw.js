@@ -1,5 +1,5 @@
 // Згенеровано build-site.js
-const CACHE = 'arcade-dc868f25db';
+const CACHE = 'arcade-284fccc2ee';
 const FILES = [
  "./",
  "./index.html",
@@ -15,6 +15,7 @@ const FILES = [
  "./games/connect4.html",
  "./games/drift.html",
  "./games/dungeon.html",
+ "./games/farm.html",
  "./games/golf.html",
  "./games/match3.html",
  "./games/memory.html",
