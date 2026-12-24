@@ -46,7 +46,14 @@ const Sync = {
   },
 };
 if (SITE_STATIC && 'serviceWorker' in navigator) addEventListener('load', () => {
-  navigator.serviceWorker.register(new URL(location.pathname.includes('/games/') ? '../sw.js' : 'sw.js', location.href)).catch(() => {});
+  navigator.serviceWorker.register(new URL(location.pathname.includes('/games/') ? '../sw.js' : 'sw.js', location.href), { updateViaCache: 'none' }).then(reg => {
+    // застосунок з іконки на iPhone часто «прокидається» з пам'яті без перезавантаження — тоді теж перевіряємо оновлення
+    let last = Date.now();
+    const check = () => { if (Date.now() - last > 30000) { last = Date.now(); reg.update().catch(() => {}); } };
+    addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    addEventListener('focus', check);
+    setInterval(() => { if (!document.hidden) { last = 0; check(); } }, 10 * 60000);
+  }).catch(() => {});
 });
 // вийшла нова версія ігор — головна сторінка перезавантажується сама (гру посеред партії не чіпаємо)
 if (SITE_STATIC && 'serviceWorker' in navigator && navigator.serviceWorker.controller && !location.pathname.includes('/games/'))
