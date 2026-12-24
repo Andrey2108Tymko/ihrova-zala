@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Судоку</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 8px; }
+  .top { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .top .btn { font-size: 13px; padding: 6px 12px; }
+  .top .btn.on { outline: 2px solid var(--accent); }
+  .hud { display: flex; gap: 18px; font-size: 15px; color: var(--muted); }
+  .hud b { color: var(--gold); font-variant-numeric: tabular-nums; }
+  #board { display: grid; grid-template-columns: repeat(9, var(--c)); grid-template-rows: repeat(9, var(--c)); background: #3a4486; border: 3px solid #6d7bd6; border-radius: 10px; overflow: hidden; gap: 1px; }
+  .cell { background: #151935; display: flex; align-items: center; justify-content: center; font-size: calc(var(--c) * .58); font-weight: 600; color: #8fd0ff; cursor: pointer; position: relative; font-variant-numeric: tabular-nums; }
+  .cell.given { color: var(--text); font-weight: 800; }
+  .cell.bR { margin-right: 2px; } .cell.bB { margin-bottom: 2px; }
+  .cell.zone { background: #1c2250; }
+  .cell.same { background: #2a3478; }
+  .cell.sel { background: #3b4aa8; }
+  .cell.bad { color: var(--bad); }
+  .cell.win { animation: glow .6s ease-out both; }
+  @keyframes glow { 0% { background: #4fd18b; } 100% { background: #151935; } }
+  .notes { position: absolute; inset: 2px; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); font-size: calc(var(--c) * .24); font-weight: 600; color: var(--muted); line-height: 1; }
+  .notes span { display: flex; align-items: center; justify-content: center; }
+  .notes span.hl { color: var(--gold); }
+  #pad { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  .nums { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; width: min(96vw, 460px); }
+  .nums button, .tools button { font: inherit; font-weight: 800; color: var(--text); background: var(--panel2); border: 1px solid #36408a; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+  .nums button { height: 50px; font-size: 24px; position: relative; }
+  .nums button small { position: absolute; bottom: 2px; right: 5px; font-size: 10px; color: var(--muted); font-weight: 600; }
+  .nums button.done { opacity: .3; }
+  .tools { display: flex; gap: 6px; width: min(96vw, 460px); }
+  .tools button { flex: 1; height: 44px; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+  .tools button b { font-size: 18px; }
+  .tools button.on { background: #4a3a20; border-color: var(--gold); }
+  #msg { min-height: 22px; font-size: 16px; text-align: center; }
+  #left { display: contents; }
+  html.land body { flex-direction: row; gap: 18px; }
+  html.land #left { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  html.land #pad { width: 260px; }
+  html.land .nums { grid-template-columns: repeat(3, 1fr); width: 210px; }
+  html.land .nums button { height: min(52px, 13dvh); }
+  html.land .tools { width: 260px; }
+</style>
+</head>
+<body>
+<div id="left">
+  <div class="top" id="modes"></div>
+  <div class="hud"><span>Час <b id="tm">0:00</b></span><span>Помилки <b id="er">0</b></span><span>Підказки <b id="hn">0</b></span></div>
+  <div id="board"></div>
+</div>
+<div id="pad">
+  <div class="nums" id="nums"></div>
+  <div class="tools">
+    <button id="undo"><b>↶</b>назад</button>
+    <button id="erase"><b>⌫</b>стерти</button>
+    <button id="note"><b>✎</b>нотатки</button>
+    <button id="hint"><b>💡</b>підказка</button>
+  </div>
+  <div id="msg"></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+// Судоку: заповни поле 9×9 так, щоб у кожному рядку, стовпці й квадраті 3×3 були всі цифри від 1 до 9.
+// Задачі генеруються випадково й завжди мають єдиний розв’язок. Незакінчена гра зберігається.
+const $ = id => document.getElementById(id);
+const MODES = [
+  { id: 'easy', name: 'Легко', keep: 40 },
+  { id: 'mid', name: 'Середньо', keep: 32 },
+  { id: 'hard', name: 'Складно', keep: 27 },
+  { id: 'expert', name: 'Експерт', keep: 23 },
+];
+const box = i => Math.floor(Math.floor(i / 9) / 3) * 3 + Math.floor(i % 9 / 3);
+const peers = Array.from({ length: 81 }, (_, i) => {
+  const s = new Set(); for (let j = 0; j < 81; j++) if (j !== i && (Math.floor(j / 9) === Math.floor(i / 9) || j % 9 === i % 9 || box(j) === box(i))) s.add(j); return [...s];
+});
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// ---- генератор ----
+function solveCount(g, limit = 2) {
+  // кількість розв’язків (до limit); перебір починаємо з клітинки з найменшою кількістю варіантів
+  let best = -1, bestOpts = null;
+  for (let i = 0; i < 81; i++) if (!g[i]) {
+    const used = new Set(peers[i].map(p => g[p])); const opts = []; for (let d = 1; d <= 9; d++) if (!used.has(d)) opts.push(d);
+    if (!opts.length) return 0;
+    if (!bestOpts || opts.length < bestOpts.length) { best = i; bestOpts = opts; if (opts.length === 1) break; }
+  }
+  if (best < 0) return 1;
+  let n = 0; for (const d of bestOpts) { g[best] = d; n += solveCount(g, limit - n); if (n >= limit) break; } g[best] = 0; return n;
+}
+function fill(g, i = 0) {
+  if (i === 81) return true; if (g[i]) return fill(g, i + 1);
+  const used = new Set(peers[i].map(p => g[p]));
+  for (const d of shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9])) if (!used.has(d)) { g[i] = d; if (fill(g, i + 1)) return true; }
+  g[i] = 0; return false;
+}
+function generate(keep) {
+  const sol = Array(81).fill(0); fill(sol);
+  const puz = sol.slice(); let left = 81;
+  // прибираємо цифри симетричними парами, доки розв’язок лишається єдиним
+  for (const i of shuffle([...Array(41).keys()])) {
+    if (left <= keep) break;
+    const j = 80 - i, a = puz[i], b = puz[j]; puz[i] = puz[j] = 0;
+    if (solveCount(puz.slice()) !== 1) { puz[i] = a; puz[j] = b; } else left -= i === j ? 1 : 2;
+  }
+  return { sol, puz };
+}
+
+// ---- стан ----
+let mode = MODES[0], G, sel = -1, noteMode = false;
+const SAVE = () => Store.get('sudoku', { best: {}, solved: {} });
+let winT = [];
+function newGame(m = mode) {
+  winT.forEach(clearTimeout); winT = []; cells.forEach(c => c.classList.remove('win'));
+  mode = m; const { sol, puz } = generate(m.keep);
+  G = { mode: m.id, sol, puz, cur: puz.slice(), notes: Array.from({ length: 81 }, () => []), err: 0, hints: 0, t: 0, hist: [], done: false };
+  sel = puz.findIndex(v => !v); $('msg').textContent = ''; persist(); render(); labels();
+}
+function persist() { Store.update('sudoku', d => { d.game = G && !G.done ? { ...G, hist: G.hist.slice(-40) } : null; d.label = label(d); }); }
+function label(d) {
+  const n = Object.values(d.solved || {}).reduce((a, b) => a + b, 0);
+  return n ? `Розв’язано: ${n}` + (d.best && d.best.expert ? ` · Експерт ${fmt(d.best.expert)}` : '') : '';
+}
+const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+function labels() {
+  const d = SAVE();
+  [...$('modes').children].forEach(b => { const m = MODES.find(x => x.id === b.dataset.id); b.classList.toggle('on', G && G.mode === m.id); b.textContent = m.name + (d.best && d.best[m.id] ? ` · ${fmt(d.best[m.id])}` : ''); });
+}
+
+// ---- поле ----
+const cells = [];
+for (let i = 0; i < 81; i++) {
+  const c = document.createElement('div'); c.className = 'cell' + (i % 9 === 2 || i % 9 === 5 ? ' bR' : '') + (Math.floor(i / 9) === 2 || Math.floor(i / 9) === 5 ? ' bB' : '');
+  c.onclick = () => { sel = i; render(); }; $('board').appendChild(c); cells.push(c);
+}
+for (let d = 1; d <= 9; d++) { const b = document.createElement('button'); b.dataset.d = d; b.innerHTML = `${d}<small></small>`; b.onclick = () => put(d); $('nums').appendChild(b); }
+MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.dataset.id = m.id; b.onclick = () => { if (G && !G.done && G.hist.length && !confirm('Почати нову гру? Поточна пропаде.')) return; newGame(m); }; $('modes').appendChild(b); });
+
+function render() {
+  const sv = sel >= 0 ? G.cur[sel] : 0;
+  for (let i = 0; i < 81; i++) {
+    const c = cells[i], v = G.cur[i];
+    c.classList.toggle('given', !!G.puz[i]);
+    c.classList.toggle('sel', i === sel);
+    c.classList.toggle('zone', sel >= 0 && i !== sel && peers[sel].includes(i));
+    c.classList.toggle('same', !!sv && v === sv && i !== sel);
+    c.classList.toggle('bad', !!v && !G.puz[i] && v !== G.sol[i]);
+    if (v) c.textContent = v;
+    else if (G.notes[i].length) c.innerHTML = '<div class="notes">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `<span class="${d === sv ? 'hl' : ''}">${G.notes[i].includes(d) ? d : ''}</span>`).join('') + '</div>';
+    else c.textContent = '';
+  }
+  const cnt = Array(10).fill(0); G.cur.forEach((v, i) => { if (v && v === G.sol[i]) cnt[v]++; });
+  [...$('nums').children].forEach(b => { const d = +b.dataset.d; b.classList.toggle('done', cnt[d] >= 9); b.querySelector('small').textContent = 9 - cnt[d] || ''; });
+  $('er').textContent = G.err; $('hn').textContent = G.hints; $('tm').textContent = fmt(G.t);
+  $('note').classList.toggle('on', noteMode);
+}
+
+// ---- ходи ----
+function put(d) {
+  if (!G || G.done || sel < 0 || G.puz[sel]) return;
+  if (noteMode && !G.cur[sel]) {
+    const n = G.notes[sel]; G.hist.push({ i: sel, v: 0, n: n.slice() });
+    G.notes[sel] = n.includes(d) ? n.filter(x => x !== d) : [...n, d].sort();
+    Sound.beep(700, .03, 'triangle', .02); persist(); return render();
+  }
+  if (G.cur[sel] === d) return;
+  G.hist.push({ i: sel, v: G.cur[sel], n: G.notes[sel].slice(), put: d, peers: peers[sel].filter(p => G.notes[p].includes(d)) });
+  G.cur[sel] = d; G.notes[sel] = [];
+  for (const p of peers[sel]) G.notes[p] = G.notes[p].filter(x => x !== d); // прибираємо цю цифру з нотаток сусідів
+  if (d !== G.sol[sel]) { G.err++; Sound.beep(160, .15, 'sawtooth', .04); }
+  else Sound.beep(880, .05, 'triangle', .03);
+  checkWin(); persist(); render();
+}
+function erase() {
+  if (!G || G.done || sel < 0 || G.puz[sel] || (!G.cur[sel] && !G.notes[sel].length)) return;
+  G.hist.push({ i: sel, v: G.cur[sel], n: G.notes[sel].slice() }); G.cur[sel] = 0; G.notes[sel] = []; persist(); render();
+}
+function undo() {
+  if (!G || G.done || !G.hist.length) return;
+  const h = G.hist.pop(); G.cur[h.i] = h.v; G.notes[h.i] = h.n;
+  if (h.peers && h.put) for (const p of h.peers) if (!G.notes[p].includes(h.put)) G.notes[p] = [...G.notes[p], h.put].sort();
+  sel = h.i; persist(); render();
+}
+function hint() {
+  if (!G || G.done) return;
+  let i = sel >= 0 && G.cur[sel] !== G.sol[sel] ? sel : -1;
+  if (i < 0) { const wrong = G.cur.map((v, k) => v !== G.sol[k] ? k : -1).filter(k => k >= 0); if (!wrong.length) return; i = wrong[Math.floor(Math.random() * wrong.length)]; }
+  G.hist.push({ i, v: G.cur[i], n: G.notes[i].slice(), put: G.sol[i], peers: peers[i].filter(p => G.notes[p].includes(G.sol[i])) });
+  G.cur[i] = G.sol[i]; G.notes[i] = []; G.hints++; sel = i;
+  for (const p of peers[i]) G.notes[p] = G.notes[p].filter(x => x !== G.sol[i]);
+  Sound.chord([660, 880]); checkWin(); persist(); render();
+}
+function checkWin() {
+  if (G.cur.some((v, i) => v !== G.sol[i])) return;
+  G.done = true;
+  let isNew = false;
+  Store.update('sudoku', d => {
+    d.best = d.best || {}; d.solved = d.solved || {};
+    d.solved[G.mode] = (d.solved[G.mode] || 0) + 1;
+    if (!G.hints && (!d.best[G.mode] || G.t < d.best[G.mode])) { d.best[G.mode] = G.t; isNew = true; }
+    d.game = null; d.label = label(d);
+  });
+  cells.forEach((c, i) => winT.push(setTimeout(() => c.classList.add('win'), (i % 9 + Math.floor(i / 9)) * 35)));
+  winT.push(setTimeout(() => cells.forEach(c => c.classList.remove('win')), 1500));
+  Sound.chord([523, 659, 784, 1046]);
+  $('msg').innerHTML = `🎉 Розв’язано за ${fmt(G.t)}${G.err ? ` · помилок: ${G.err}` : ' без помилок'}${G.hints ? ` · підказок: ${G.hints} (рекорд не рахується)` : isNew ? ' — новий рекорд!' : ''} <a href="#" id="re" style="color:var(--accent)">Нова гра</a>`;
+  $('re').onclick = e => { e.preventDefault(); newGame(); };
+  labels();
+}
+
+$('undo').onclick = undo; $('erase').onclick = erase; $('hint').onclick = hint;
+$('note').onclick = () => { noteMode = !noteMode; render(); };
+addEventListener('keydown', e => {
+  if (!G) return;
+  if (/^[1-9]$/.test(e.key)) put(+e.key);
+  else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') erase();
+  else if (e.code === 'KeyN') { noteMode = !noteMode; render(); }
+  else if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey)) undo();
+  else if (e.key.startsWith('Arrow')) {
+    if (sel < 0) sel = 0; const r = Math.floor(sel / 9), c = sel % 9;
+    const [dr, dc] = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    sel = ((r + dr + 9) % 9) * 9 + (c + dc + 9) % 9; render(); e.preventDefault();
+  }
+});
+
+// розмір поля під екран
+function fit() {
+  const land = isLand();
+  const c = Math.floor(land ? Math.min((innerHeight - 90) / 9, (innerWidth - 320) / 9) : Math.min((innerWidth - 24) / 9, (innerHeight - 280) / 9, 56));
+  $('board').style.setProperty('--c', Math.max(24, c) + 'px');
+}
+addEventListener('resize', fit); fit();
+
+setInterval(() => { if (G && !G.done && !document.hidden) { G.t++; $('tm').textContent = fmt(G.t); if (G.t % 10 === 0) persist(); } }, 1000);
+addEventListener('pagehide', () => { if (G && !G.done) persist(); });
+
+// продовжуємо збережену гру або починаємо нову
+const saved = SAVE().game;
+if (saved && saved.sol) { G = saved; mode = MODES.find(m => m.id === G.mode) || MODES[0]; sel = G.cur.findIndex(v => !v); render(); labels(); $('msg').textContent = 'Продовжуємо збережену гру'; }
+else newGame(MODES[0]);
+</script>
+</body>
+</html>

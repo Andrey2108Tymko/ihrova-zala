@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Малюнки за числами</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 8px; }
+  .hud { display: flex; gap: 10px; align-items: center; font-size: 15px; flex-wrap: wrap; justify-content: center; }
+  .hud b { color: var(--gold); }
+  .hud .btn { font-size: 13px; padding: 6px 12px; }
+  #wrap { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; touch-action: none; }
+  #cols { display: grid; grid-auto-flow: column; grid-auto-columns: var(--c); column-gap: 1px; padding-left: 2px; align-items: end; }
+  #rows { display: grid; grid-auto-rows: var(--c); row-gap: 1px; padding-top: 2px; justify-items: end; }
+  .clue { display: flex; gap: .45em; font-size: calc(var(--c) * .48); font-weight: 700; color: #c9d2ff; font-variant-numeric: tabular-nums; }
+  #cols .clue { flex-direction: column; align-items: center; padding-bottom: 4px; line-height: 1.05; gap: 2px; }
+  #rows .clue { align-items: center; padding-right: 6px; }
+  .clue.ok { color: #4a5488; }
+  .clue.hl { color: var(--gold); }
+  #grid { display: grid; background: #3a4486; gap: 1px; border: 2px solid #8b97e8; touch-action: none; }
+  .g { width: var(--c); height: var(--c); background: #e9ecff; position: relative; }
+  .g.f { background: #1e2452; }
+  .g.x::after { content: "✕"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #a0a8d0; font-size: calc(var(--c) * .6); }
+  .g.r5 { box-shadow: inset -2px 0 0 #6d7bd6; } .g.b5 { box-shadow: inset 0 -2px 0 #6d7bd6; } .g.r5.b5 { box-shadow: inset -2px -2px 0 #6d7bd6; }
+  .g.cross { background: #dfe4ff; } .g.f.cross { background: #2a3270; }
+  #grid.won .g.f { background: var(--good); transition: background .4s; }
+  #grid.won .g.x::after { content: ""; }
+  .tools { display: flex; gap: 8px; }
+  .tools button { font: inherit; font-size: 15px; font-weight: 700; color: var(--text); background: var(--panel2); border: 2px solid #36408a; border-radius: 12px; padding: 10px 18px; cursor: pointer; }
+  .tools button.on { border-color: var(--gold); background: #2b2f5e; }
+  #msg { min-height: 22px; font-size: 16px; text-align: center; }
+  .lv { display: grid; grid-template-columns: repeat(auto-fill, 74px); gap: 10px; justify-content: center; width: min(560px, 92vw); margin-top: 10px; }
+  .lv button { height: 92px; border-radius: 12px; border: 1px solid #36408a; background: var(--panel2); color: var(--text); font: inherit; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 4px; }
+  .lv button.done { border-color: var(--good); }
+  .lv button:disabled { opacity: .3; cursor: default; }
+  .lv canvas { width: 46px; height: 46px; image-rendering: pixelated; border-radius: 4px; }
+  .lv small { font-size: 10px; color: var(--muted); font-weight: 400; }
+  #menu { overflow-y: auto; justify-content: flex-start; }
+  #menu .inner { margin: auto 0; display: flex; flex-direction: column; align-items: center; padding: 16px 0 50px; }
+  #side { display: contents; }
+  html.land body { flex-direction: row; gap: 20px; }
+  html.land #side { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; width: 200px; }
+  html.land .tools { flex-direction: column; width: 100%; }
+</style>
+</head>
+<body>
+<div id="side">
+  <div class="hud"><button class="btn ghost" id="toMenu">Рівні</button><span>Рівень <b id="lvn">1</b></span><span id="sz"></span></div>
+  <div class="tools"><button id="mFill" class="on">⬛ Зафарбувати</button><button id="mX">✕ Хрестик</button><button id="undo">↶ Назад</button></div>
+  <div id="msg"></div>
+</div>
+<div id="wrap"><div></div><div id="cols"></div><div id="rows"></div><div id="grid"></div></div>
+<div class="overlay" id="menu"><div class="inner">
+  <h1>Малюнки за числами</h1>
+  <p>Числа біля рядка чи стовпця показують, скільки клітинок підряд треба зафарбувати і в якому порядку. Між групами — хоча б одна порожня клітинка. Познач хрестиком клітинки, які точно порожні. Кожен малюнок можна розгадати логікою, без вгадування.</p>
+  <p class="hint">Веди пальцем, щоб зафарбувати кілька клітинок одразу.</p>
+  <div class="lv" id="levels"></div>
+</div></div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+// 30 рівнів, поле росте. Малюнок створюється із «зерна» рівня (тож рівень завжди однаковий),
+// а генератор перевіряє, що задачу можна повністю розв’язати логікою, рядок за рядком.
+const LEVELS = Array.from({ length: 30 }, (_, i) => {
+  const [w, h] = i < 4 ? [5, 5] : i < 10 ? [8, 8] : i < 18 ? [10, 10] : i < 25 ? [12, 12] : [15, 15];
+  return { w, h, seed: 1000 + i * 7919 };
+});
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const cluesOf = line => { const r = []; let n = 0; for (const v of line) { if (v) n++; else if (n) { r.push(n); n = 0; } } if (n) r.push(n); return r; };
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+// Розв’язувач одного рядка: які клітинки однакові в усіх можливих розстановках груп
+function solveLine(cl, known) {
+  const n = known.length, k = cl.length, memo = new Map();
+  const can1 = Array(n).fill(false), can0 = Array(n).fill(false);
+  const fits = (s, len) => { for (let q = s; q < s + len; q++) if (known[q] === 0) return false; return !(s + len < n && known[s + len] === 1); };
+  const ok = (p, j) => { // чи можна розставити групи j.. починаючи з позиції p
+    const key = p * 32 + j; if (memo.has(key)) return memo.get(key);
+    let res = false;
+    if (j === k) { res = true; for (let q = p; q < n; q++) if (known[q] === 1) { res = false; break; } }
+    else for (let s = p; s + cl[j] <= n; s++) { if (s > p && known[s - 1] === 1) break; if (fits(s, cl[j]) && ok(Math.min(n, s + cl[j] + 1), j + 1)) { res = true; break; } }
+    memo.set(key, res); return res;
+  };
+  const visited = new Set();
+  const mark = (p, j) => {
+    if (j === k) { for (let q = p; q < n; q++) can0[q] = true; return; }
+    for (let s = p; s + cl[j] <= n; s++) {
+      if (s > p && known[s - 1] === 1) break;
+      if (!fits(s, cl[j])) continue;
+      const nx = Math.min(n, s + cl[j] + 1);
+      if (!ok(nx, j + 1)) continue;
+      for (let q = p; q < s; q++) can0[q] = true;
+      for (let q = s; q < s + cl[j]; q++) can1[q] = true;
+      if (s + cl[j] < n) can0[s + cl[j]] = true;
+      const key = nx * 32 + j + 1; if (!visited.has(key)) { visited.add(key); mark(nx, j + 1); }
+    }
+  };
+  if (!ok(0, 0)) return null;
+  mark(0, 0);
+  return known.map((v, q) => v !== -1 ? v : can1[q] && !can0[q] ? 1 : can0[q] && !can1[q] ? 0 : -1);
+}
+function logicSolvable(sol, w, h) {
+  const rc = sol.map(cluesOf), cc = [...Array(w)].map((_, x) => cluesOf(sol.map(r => r[x])));
+  const g = [...Array(h)].map(() => Array(w).fill(-1));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let y = 0; y < h; y++) { const r = solveLine(rc[y], g[y]); if (!r) return false; r.forEach((v, x) => { if (v !== g[y][x]) { g[y][x] = v; changed = true; } }); }
+    for (let x = 0; x < w; x++) { const r = solveLine(cc[x], g.map(row => row[x])); if (!r) return false; r.forEach((v, y) => { if (v !== g[y][x]) { g[y][x] = v; changed = true; } }); }
+  }
+  return g.every(row => row.every(v => v !== -1));
+}
+// Малюнок: дзеркально-симетрична фігурка (як піксельний персонаж), згладжена від шуму
+function makePicture(L) {
+  const R = rng(L.seed);
+  for (let tries = 0; tries < 600; tries++) {
+    const { w, h } = L, half = Math.ceil(w / 2), dens = .5 + R() * .18;
+    let g = [...Array(h)].map(() => [...Array(half)].map(() => R() < dens ? 1 : 0));
+    g = g.map((row, y) => row.map((v, x) => { let s = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < h && xx >= 0 && xx < half) { s += g[yy][xx]; n++; } } return s * 2 > n ? 1 : s * 2 < n ? 0 : v; }));
+    const full = g.map(row => [...row, ...row.slice(0, w - half).reverse()]);
+    const filled = full.flat().reduce((a, b) => a + b, 0);
+    if (filled < w * h * .35 || filled > w * h * .75) continue;
+    if (logicSolvable(full, w, h)) return full;
+  }
+  return null;
+}
+
+// ---- стан ----
+let save, L, li, sol, cur, rowC, colC, tool = 1, hist = [], won = false, drag = null;
+const pics = {};
+const pic = i => pics[i] || (pics[i] = makePicture(LEVELS[i]));
+
+function menu() {
+  save = Store.get('nonogram', { done: {}, unlocked: 1 });
+  const box = $('levels'); box.innerHTML = '';
+  LEVELS.forEach((lv, i) => {
+    const b = document.createElement('button'), done = save.done[i];
+    b.className = done ? 'done' : ''; b.disabled = i + 1 > save.unlocked;
+    if (done) { const c = document.createElement('canvas'); c.width = lv.w; c.height = lv.h; const x = c.getContext('2d'); x.fillStyle = '#4fd18b'; pic(i).forEach((row, y) => row.forEach((v, xx) => v && x.fillRect(xx, y, 1, 1))); b.append(c); }
+    else b.insertAdjacentHTML('beforeend', `<span style="font-size:24px">${i + 1 > save.unlocked ? '🔒' : '❓'}</span>`);
+    b.insertAdjacentHTML('beforeend', `<span>${i + 1}</span><small>${lv.w}×${lv.h}</small>`);
+    b.onclick = () => start(i); box.appendChild(b);
+  });
+  $('menu').classList.remove('hidden');
+}
+function start(i) {
+  li = i; L = LEVELS[i]; sol = pic(i);
+  rowC = sol.map(cluesOf); colC = [...Array(L.w)].map((_, x) => cluesOf(sol.map(r => r[x])));
+  const st = (Store.get('nonogram').prog || {})[i];
+  cur = st && st.length === L.h ? st.map(r => r.slice()) : [...Array(L.h)].map(() => Array(L.w).fill(0));
+  hist = []; won = false; $('menu').classList.add('hidden'); $('msg').textContent = '';
+  $('lvn').textContent = i + 1; $('sz').textContent = `${L.w}×${L.h}`;
+  build(); fit(); refresh();
+}
+const cellEls = [];
+function build() {
+  const cols = $('cols'), rows = $('rows'), grid = $('grid'); cols.innerHTML = rows.innerHTML = grid.innerHTML = ''; cellEls.length = 0;
+  grid.className = ''; grid.style.gridTemplateColumns = `repeat(${L.w}, var(--c))`;
+  const clue = c => { const d = document.createElement('div'); d.className = 'clue'; d.innerHTML = (c.length ? c : [0]).map(n => `<span>${n}</span>`).join(''); return d; };
+  colC.forEach(c => cols.appendChild(clue(c))); rowC.forEach(c => rows.appendChild(clue(c)));
+  for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+    const g = document.createElement('div'); g.className = 'g' + (x % 5 === 4 && x < L.w - 1 ? ' r5' : '') + (y % 5 === 4 && y < L.h - 1 ? ' b5' : '');
+    g.dataset.x = x; g.dataset.y = y; grid.appendChild(g); cellEls.push(g);
+  }
+}
+const lineOk = (line, cl) => same(cluesOf(line.map(v => v === 1 ? 1 : 0)), cl);
+function refresh(hx = -1, hy = -1) {
+  for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+    const g = cellEls[y * L.w + x], v = cur[y][x];
+    g.classList.toggle('f', v === 1); g.classList.toggle('x', v === 2); g.classList.toggle('cross', x === hx || y === hy);
+  }
+  [...$('rows').children].forEach((d, y) => { d.classList.toggle('ok', lineOk(cur[y], rowC[y])); d.classList.toggle('hl', y === hy); });
+  [...$('cols').children].forEach((d, x) => { d.classList.toggle('ok', lineOk(cur.map(r => r[x]), colC[x])); d.classList.toggle('hl', x === hx); });
+}
+function checkWin() {
+  // зараховуємо будь-який малюнок, що відповідає всім числам
+  for (let y = 0; y < L.h; y++) if (!lineOk(cur[y], rowC[y])) return;
+  for (let x = 0; x < L.w; x++) if (!lineOk(cur.map(r => r[x]), colC[x])) return;
+  won = true; $('grid').classList.add('won'); Sound.chord([523, 659, 784, 1046]);
+  Store.update('nonogram', d => {
+    d.done = d.done || {}; d.done[li] = 1; d.unlocked = Math.max(d.unlocked || 1, Math.min(LEVELS.length, li + 2));
+    if (d.prog) delete d.prog[li];
+    d.label = `Малюнків: ${Object.keys(d.done).length} з ${LEVELS.length}`;
+  });
+  $('msg').innerHTML = `🎉 Малюнок розгадано! ${li < LEVELS.length - 1 ? '<a href="#" id="nx" style="color:var(--accent)">Наступний</a>' : ''}`;
+  const nx = $('nx'); if (nx) nx.onclick = e => { e.preventDefault(); start(li + 1); };
+}
+function saveProg() { Store.update('nonogram', d => { d.prog = d.prog || {}; d.prog[li] = cur; }); }
+
+// ---- малювання пальцем: перша клітинка визначає дію, далі — лише по прямій ----
+function cellAt(e) { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.classList.contains('g') ? [+el.dataset.x, +el.dataset.y] : null; }
+$('grid').addEventListener('pointerdown', e => {
+  if (won) return; const p = cellAt(e); if (!p) return; e.preventDefault();
+  const [x, y] = p, v = cur[y][x];
+  drag = { to: v === tool ? 0 : tool, from: v, axis: null, x0: x, y0: y }; hist.push(cur.map(r => r.slice()));
+  paint(x, y);
+});
+addEventListener('pointermove', e => {
+  if (!drag) { if (L && !won && !IS_TOUCH) { const p = cellAt(e); refresh(p ? p[0] : -1, p ? p[1] : -1); } return; }
+  const p = cellAt(e); if (!p) return; let [x, y] = p;
+  if (!drag.axis && (x !== drag.x0 || y !== drag.y0)) drag.axis = x !== drag.x0 ? 'x' : 'y';
+  if (drag.axis === 'x') y = drag.y0; else if (drag.axis === 'y') x = drag.x0;
+  paint(x, y);
+});
+addEventListener('pointerup', () => { if (!drag) return; drag = null; saveProg(); checkWin(); refresh(); });
+function paint(x, y) {
+  const v = cur[y][x];
+  if (v === drag.to) return;
+  if (drag.to === 0 ? v !== drag.from : v !== 0 && v !== drag.from) return; // не затираємо інші позначки
+  cur[y][x] = drag.to; Sound.beep(drag.to === 1 ? 620 : 420, .02, 'triangle', .02); refresh(x, y);
+}
+$('mFill').onclick = () => { tool = 1; $('mFill').classList.add('on'); $('mX').classList.remove('on'); };
+$('mX').onclick = () => { tool = 2; $('mX').classList.add('on'); $('mFill').classList.remove('on'); };
+$('undo').onclick = () => { if (won || !hist.length) return; cur = hist.pop(); saveProg(); refresh(); };
+$('toMenu').onclick = menu;
+
+function fit() {
+  if (!L) return;
+  const land = isLand(), mr = Math.max(...rowC.map(c => Math.max(1, c.length))), mc = Math.max(...colC.map(c => Math.max(1, c.length)));
+  const aw = innerWidth - 20 - (land ? 230 : 0), ah = innerHeight - (land ? 20 : 170);
+  const c = Math.floor(Math.min(aw / (L.w + mr * .62 + .5), ah / (L.h + mc * .55 + .5), 44));
+  $('wrap').style.setProperty('--c', Math.max(16, c) + 'px');
+}
+addEventListener('resize', fit);
+menu();
+</script>
+</body>
+</html>

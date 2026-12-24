@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Зламай код</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 10px 56px; }
+  .top { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .top .btn { font-size: 13px; padding: 6px 12px; }
+  .top .btn.on { outline: 2px solid var(--accent); }
+  #rules { color: var(--muted); font-size: 13px; text-align: center; max-width: 460px; line-height: 1.45; }
+  #log { flex: 1; min-height: 0; overflow-y: auto; width: min(460px, 96vw); display: flex; flex-direction: column; gap: 6px; padding: 4px; }
+  .row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid #262c5c; border-radius: 12px; padding: 6px 10px; }
+  .row .n { color: var(--muted); font-size: 12px; width: 22px; }
+  .digits { display: flex; gap: 5px; }
+  .d { width: 38px; height: 44px; border-radius: 8px; background: var(--panel2); display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .res { margin-left: auto; display: flex; gap: 10px; font-weight: 700; font-size: 15px; text-align: center; }
+  .res .b { color: var(--good); } .res .c { color: var(--gold); }
+  .res small { font-weight: 400; color: var(--muted); font-size: 11px; display: block; }
+  .row.win { border-color: var(--good); background: #133a2c; }
+  .d.m0 { opacity: .35; text-decoration: line-through; }
+  #entry { display: flex; gap: 6px; justify-content: center; }
+  #entry .d { background: #0f1330; border: 2px solid #3a4486; width: 46px; height: 54px; font-size: 30px; }
+  #entry .d.cur { border-color: var(--gold); }
+  .pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; width: min(460px, 96vw); }
+  .pad button { font: inherit; font-size: 24px; font-weight: 800; height: 52px; border-radius: 12px; border: 1px solid #36408a; background: var(--panel2); color: var(--text); cursor: pointer; position: relative; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  .pad button.used { opacity: .3; }
+  .pad button.no { background: #2a1a24; color: #6c5068; }
+  .pad button.yes { box-shadow: inset 0 0 0 2px var(--good); }
+  .acts { display: flex; gap: 6px; width: min(460px, 96vw); }
+  .acts button { flex: 1; font: inherit; font-size: 15px; font-weight: 700; height: 46px; border-radius: 12px; border: 1px solid #36408a; background: var(--panel2); color: var(--text); cursor: pointer; }
+  .acts #go { background: linear-gradient(90deg, var(--accent), var(--accent2)); border: 0; }
+  .acts #go:disabled { opacity: .4; }
+  #msg { min-height: 22px; font-size: 16px; text-align: center; }
+  .hint2 { font-size: 12px; color: var(--muted); text-align: center; }
+  #right { display: contents; }
+  html.land body { padding-bottom: 8px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 8px 18px; padding: 8px 16px; align-items: start; }
+  html.land .top, html.land #rules { grid-column: 1; }
+  html.land #rules { text-align: left; }
+  html.land #log { grid-column: 1; grid-row: 3; width: 100%; height: 100%; }
+  html.land #right { grid-column: 2; grid-row: 1 / 4; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; height: 100%; }
+  html.land .pad button { height: min(48px, 11dvh); }
+</style>
+</head>
+<body>
+<div class="top" id="modes"></div>
+<div id="rules">Комп’ютер загадав число з різних цифр. Вгадуй! <b style="color:var(--good)">● на місці</b> — правильна цифра на правильному місці, <b style="color:var(--gold)">○ є</b> — така цифра є, але стоїть деінде.</div>
+<div id="log"></div>
+<div id="right">
+  <div id="entry"></div>
+  <div class="pad" id="pad"></div>
+  <div class="acts"><button id="del">⌫ Стерти</button><button id="go">Перевірити</button></div>
+  <div class="hint2">Довге натискання на цифру — позначити, що її точно немає (ще раз — що точно є)</div>
+  <div id="msg"></div>
+</div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const MODES = [{ id: 3, name: '3 цифри' }, { id: 4, name: '4 цифри' }, { id: 5, name: '5 цифр' }];
+let mode = MODES[1], secret, guesses, entry, over, marks;
+function newGame(m = mode) {
+  mode = m; const pool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  for (let i = 9; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  secret = pool.slice(0, m.id); guesses = []; entry = []; over = false; marks = {};
+  $('msg').textContent = ''; render(); labels();
+}
+function score(g) { let b = 0, c = 0; g.forEach((d, i) => { if (secret[i] === d) b++; else if (secret.includes(d)) c++; }); return { b, c }; }
+const word = n => n % 10 === 1 && n % 100 !== 11 ? 'спробу' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'спроби' : 'спроб';
+function labels() {
+  const d = Store.get('code');
+  [...$('modes').children].forEach((b, i) => { const m = MODES[i]; b.classList.toggle('on', m === mode); b.textContent = m.name + (d['b' + m.id] ? ` · рекорд ${d['b' + m.id]}` : ''); });
+}
+function render() {
+  const log = $('log');
+  log.innerHTML = guesses.map((g, i) => `<div class="row${g.r.b === mode.id ? ' win' : ''}"><span class="n">${i + 1}</span><div class="digits">${g.d.map(x => `<div class="d${marks[x] === 0 ? ' m0' : ''}">${x}</div>`).join('')}</div><div class="res"><span class="b">${'●'.repeat(g.r.b) || '–'}<small>на місці</small></span><span class="c">${'○'.repeat(g.r.c) || '–'}<small>є</small></span></div></div>`).join('')
+    || '<div style="color:var(--muted);text-align:center;margin-top:20px">Набери число й натисни «Перевірити»</div>';
+  log.scrollTop = log.scrollHeight;
+  const lost = over && guesses.at(-1)?.r.b !== mode.id;
+  $('entry').innerHTML = [...Array(mode.id)].map((_, i) => `<div class="d${i === entry.length && !over ? ' cur' : ''}">${entry[i] ?? (lost ? secret[i] : '')}</div>`).join('');
+  [...$('pad').children].forEach(b => { const d = +b.dataset.d; b.classList.toggle('used', entry.includes(d)); b.classList.toggle('no', marks[d] === 0); b.classList.toggle('yes', marks[d] === 1); });
+  $('go').disabled = entry.length !== mode.id || over;
+}
+function press(d) {
+  if (over) return;
+  if (entry.includes(d)) entry = entry.filter(x => x !== d);
+  else if (entry.length < mode.id) entry.push(d);
+  Sound.beep(600 + d * 30, .03, 'triangle', .02); render();
+}
+function submit() {
+  if (over || entry.length !== mode.id) return;
+  if (guesses.some(g => g.d.join('') === entry.join(''))) { $('msg').textContent = 'Це число вже було'; return; }
+  const r = score(entry); guesses.push({ d: entry, r }); entry = []; $('msg').textContent = '';
+  if (r.b === mode.id) {
+    over = true; Sound.chord([523, 659, 784, 1046]);
+    const isNew = Store.record('code', 'b' + mode.id, guesses.length, true);
+    const d = Store.get('code'); Store.setLabel('code', 'Рекорд: ' + MODES.filter(m => d['b' + m.id]).map(m => `${m.name} — ${d['b' + m.id]}`).join(', '));
+    $('msg').innerHTML = `🎉 Код зламано за ${guesses.length} ${word(guesses.length)}${isNew ? ' — новий рекорд!' : ''} <a href="#" id="re" style="color:var(--accent)">Ще раз</a>`;
+    $('re').onclick = e => { e.preventDefault(); newGame(); }; labels();
+  } else Sound.beep(r.b ? 520 : r.c ? 440 : 300, .08, 'triangle', .04);
+  render();
+}
+MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.onclick = () => newGame(m); $('modes').appendChild(b); });
+for (const d of [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]) {
+  const b = document.createElement('button'); b.dataset.d = d; b.textContent = d;
+  let t = null, long = false;
+  b.addEventListener('pointerdown', () => { long = false; t = setTimeout(() => { long = true; marks[d] = marks[d] === undefined ? 0 : marks[d] === 0 ? 1 : undefined; Sound.beep(300, .05, 'triangle', .03); render(); }, 450); });
+  b.addEventListener('pointerup', () => { clearTimeout(t); if (!long) press(d); });
+  b.addEventListener('pointerleave', () => clearTimeout(t));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  $('pad').appendChild(b);
+}
+$('del').onclick = () => { if (!over && entry.length) { entry.pop(); render(); } };
+$('go').onclick = submit;
+addEventListener('keydown', e => {
+  if (/^[0-9]$/.test(e.key)) press(+e.key);
+  else if (e.key === 'Backspace') $('del').onclick();
+  else if (e.key === 'Enter') { if (over) newGame(); else submit(); }
+});
+newGame(MODES[1]);
+</script>
+</body>
+</html>

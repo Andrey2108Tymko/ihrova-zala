@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Шашки</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 8px; }
+  .top { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .top .btn { font-size: 13px; padding: 6px 12px; }
+  .top .btn.on { outline: 2px solid var(--accent); }
+  #status { font-size: 18px; font-weight: 600; min-height: 26px; text-align: center; }
+  #score { color: var(--muted); font-size: 13px; text-align: center; }
+  #board { display: grid; grid-template-columns: repeat(8, var(--c)); grid-template-rows: repeat(8, var(--c)); border: 6px solid #6b4a2e; border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  .sq { position: relative; display: flex; align-items: center; justify-content: center; }
+  .sq.l { background: #e9d3ac; } .sq.d { background: #8b5e3c; cursor: pointer; }
+  .sq.last { background: #a7793f; }
+  .sq.can::after { content: ""; width: 30%; height: 30%; border-radius: 50%; background: rgba(120,255,160,.75); position: absolute; }
+  .sq.must { box-shadow: inset 0 0 0 3px #ffd25e; }
+  .pc { width: 80%; height: 80%; border-radius: 50%; position: relative; transition: transform .12s; display: flex; align-items: center; justify-content: center; font-size: calc(var(--c) * .42); }
+  .pc.w { background: radial-gradient(circle at 35% 30%, #fff, #e8e2d6 55%, #b8ae9c); box-shadow: 0 3px 0 #8c8270, 0 5px 8px rgba(0,0,0,.4); color: #b8860b; }
+  .pc.b { background: radial-gradient(circle at 35% 30%, #6b6b78, #2a2a33 60%, #111); box-shadow: 0 3px 0 #000, 0 5px 8px rgba(0,0,0,.5); color: #ffd25e; }
+  .pc::before { content: ""; position: absolute; inset: 18%; border-radius: 50%; border: 2px solid rgba(0,0,0,.18); }
+  .pc.b::before { border-color: rgba(255,255,255,.12); }
+  .sq.sel .pc { transform: translateY(-4px) scale(1.06); box-shadow: 0 0 0 3px #6aa8ff, 0 8px 14px rgba(0,0,0,.5); }
+  html.land body { display: grid; grid-template-columns: minmax(0, 250px) auto; grid-template-rows: auto auto 1fr; align-content: center; justify-content: center; column-gap: 24px; row-gap: 8px; }
+  html.land .top { grid-column: 1; justify-content: flex-start; }
+  html.land #status { grid-column: 1; text-align: left; font-size: 16px; }
+  html.land #score { grid-column: 1; text-align: left; align-self: start; }
+  html.land #board { grid-column: 2; grid-row: 1 / 4; align-self: center; }
+</style>
+</head>
+<body>
+<div class="top" id="modes"></div>
+<div id="status"></div>
+<div id="board"></div>
+<div id="score"></div>
+<script src="sync.js"></script><script src="common.js"></script>
+<script>
+// Шашки: ходять по темних клітинках по діагоналі вперед, бити можна і назад, бити обов’язково,
+// за один хід можна збити кілька шашок. Дамка ходить на будь-яку кількість клітинок по діагоналі.
+const $ = id => document.getElementById(id);
+const MODES = [
+  { id: 1, name: 'Проти ШІ: легко', depth: 1 },
+  { id: 2, name: 'Середньо', depth: 3 },
+  { id: 3, name: 'Складно', depth: 6 },
+  { id: 0, name: 'Удвох' },
+];
+const DIRS = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+const on = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+let B, turn, mode = MODES[1], sel = null, moves = [], last = [], over = false, quiet = 0, thinking = false;
+
+function init() {
+  B = Array.from({ length: 8 }, (_, r) => Array.from({ length: 8 }, (_, c) => (r + c) % 2 ? (r < 3 ? -1 : r > 4 ? 1 : 0) : 0));
+  turn = 1; sel = null; last = []; over = false; quiet = 0; thinking = false;
+  moves = genMoves(B, turn); render();
+}
+
+// ---- правила ----  хід: { path: [[r,c], ...], caps: [[r,c], ...], king }
+function genMoves(b, side) {
+  const caps = [], plain = [];
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const p = b[r][c]; if (Math.sign(p) !== side) continue;
+    jumps(b, r, c, Math.abs(p) === 2, side, [[r, c]], [], caps);
+    if (caps.length) continue;
+    for (const [dr, dc] of DIRS) {
+      if (Math.abs(p) === 1) { if (dr !== -side) continue; const nr = r + dr, nc = c + dc; if (on(nr, nc) && !b[nr][nc]) plain.push({ path: [[r, c], [nr, nc]], caps: [], king: nr === (side === 1 ? 0 : 7) }); }
+      else for (let k = 1; ; k++) { const nr = r + dr * k, nc = c + dc * k; if (!on(nr, nc) || b[nr][nc]) break; plain.push({ path: [[r, c], [nr, nc]], caps: [], king: false }); }
+    }
+  }
+  return caps.length ? caps : plain;
+}
+function jumps(b, r, c, king, side, path, taken, out) {
+  let found = false;
+  const isTaken = (rr, cc) => taken.some(([a, d]) => a === rr && d === cc);
+  const free = (rr, cc) => !b[rr][cc] || (rr === path[0][0] && cc === path[0][1]); // клітинка, звідки пішла шашка, вже порожня
+  for (const [dr, dc] of DIRS) {
+    if (!king) {
+      const mr = r + dr, mc = c + dc, lr = r + 2 * dr, lc = c + 2 * dc;
+      if (!on(lr, lc) || Math.sign(b[mr][mc]) !== -side || isTaken(mr, mc) || !free(lr, lc)) continue;
+      found = true;
+      const promo = lr === (side === 1 ? 0 : 7); // стала дамкою посеред ходу — б’є далі вже як дамка
+      jumps(b, lr, lc, promo, side, [...path, [lr, lc]], [...taken, [mr, mc]], out) || out.push({ path: [...path, [lr, lc]], caps: [...taken, [mr, mc]], king: promo });
+    } else {
+      let er = -1, ec = -1;
+      for (let k = 1; ; k++) { const nr = r + dr * k, nc = c + dc * k; if (!on(nr, nc)) break; if (free(nr, nc)) continue; if (Math.sign(b[nr][nc]) === -side && !isTaken(nr, nc)) { er = nr; ec = nc; } break; }
+      if (er < 0) continue;
+      const lands = [];
+      for (let j = 1; ; j++) { const nr = er + dr * j, nc = ec + dc * j; if (!on(nr, nc) || !free(nr, nc)) break; lands.push([nr, nc]); }
+      if (!lands.length) continue;
+      found = true;
+      // якщо з якоїсь клітинки можна бити далі — треба бити далі
+      const cont = [];
+      for (const [lr, lc] of lands) { const sub = []; if (jumps(b, lr, lc, true, side, [...path, [lr, lc]], [...taken, [er, ec]], sub)) cont.push(...sub); }
+      if (cont.length) out.push(...cont);
+      else for (const [lr, lc] of lands) out.push({ path: [...path, [lr, lc]], caps: [...taken, [er, ec]], king: false });
+    }
+  }
+  return found;
+}
+function apply(b, m) {
+  const n = b.map(row => row.slice()), [r0, c0] = m.path[0], [r1, c1] = m.path[m.path.length - 1];
+  let p = n[r0][c0]; n[r0][c0] = 0;
+  for (const [r, c] of m.caps) n[r][c] = 0;
+  if (m.king || (Math.abs(p) === 1 && r1 === (p > 0 ? 0 : 7))) p = Math.sign(p) * 2;
+  n[r1][c1] = p; return n;
+}
+
+// ---- ШІ: мінімакс з альфа-бета відсіканням ----
+function evaluate(b) {
+  let s = 0;
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const p = b[r][c]; if (!p) continue;
+    const v = Math.abs(p) === 2 ? 320 : 100 + (p > 0 ? 7 - r : r) * 4 + (c > 1 && c < 6 ? 6 : 0) + ((p > 0 && r === 7) || (p < 0 && r === 0) ? 8 : 0);
+    s += p > 0 ? v : -v;
+  }
+  return s;
+}
+function search(b, side, depth, alpha, beta) {
+  const ms = genMoves(b, side);
+  if (!ms.length) return side === 1 ? -100000 - depth : 100000 + depth;
+  if ((depth <= 0 && !ms[0].caps.length) || depth <= -6) return evaluate(b); // розміни дораховуємо, але не безкінечно
+  let best = side === 1 ? -Infinity : Infinity;
+  for (const m of ms) {
+    const v = search(apply(b, m), -side, depth - 1, alpha, beta);
+    if (side === 1) { best = Math.max(best, v); alpha = Math.max(alpha, v); } else { best = Math.min(best, v); beta = Math.min(beta, v); }
+    if (beta <= alpha) break;
+  }
+  return best;
+}
+function aiMove() {
+  const ms = genMoves(B, turn); if (!ms.length) return null;
+  if (mode.depth === 1 && Math.random() < .35) return ms[Math.floor(Math.random() * ms.length)];
+  let best = null, bv = Infinity;
+  for (const m of ms) {
+    const v = search(apply(B, m), -turn, mode.depth - 1, -Infinity, Infinity) + Math.random() * 3;
+    if (v < bv) { bv = v; best = m; }
+  }
+  return best;
+}
+
+// ---- гра ----
+function doMove(m) {
+  const wasMan = Math.abs(B[m.path[0][0]][m.path[0][1]]) === 1;
+  B = apply(B, m); last = [m.path[0], m.path[m.path.length - 1]]; sel = null;
+  quiet = m.caps.length || wasMan ? 0 : quiet + 1;
+  Sound.beep(m.caps.length ? 330 : 520, .06, 'triangle', .04);
+  turn = -turn; moves = genMoves(B, turn);
+  if (!moves.length) return finish(-turn);
+  if (quiet >= 30) return finish(0);
+  render();
+  if (mode.depth && turn === -1) { thinking = true; render(); setTimeout(() => { const a = aiMove(); thinking = false; if (a && !over) doMove(a); }, 380); }
+}
+function finish(winner) {
+  over = true; render();
+  let msg;
+  if (winner === 0) msg = 'Нічия: 30 ходів дамками без взяття';
+  else if (mode.depth) {
+    if (winner === 1) { Store.update('checkers', d => { d['w' + mode.id] = (d['w' + mode.id] || 0) + 1; }); msg = '🎉 Перемога!'; Sound.chord([523, 659, 784, 1046]); }
+    else { Store.update('checkers', d => { d['l' + mode.id] = (d['l' + mode.id] || 0) + 1; }); msg = 'Комп’ютер переміг'; Sound.chord([392, 330, 262]); }
+  } else msg = winner === 1 ? 'Перемогли білі!' : 'Перемогли чорні!';
+  label();
+  $('status').innerHTML = `${msg} <a href="#" id="re" style="color:var(--accent)">Ще раз</a>`;
+  $('re').onclick = e => { e.preventDefault(); init(); };
+}
+function label() {
+  const d = Store.get('checkers'), parts = [];
+  for (const m of MODES.filter(m => m.depth)) if (d['w' + m.id] || d['l' + m.id]) parts.push(`${m.name.replace('Проти ШІ: ', '')} ${d['w' + m.id] || 0}:${d['l' + m.id] || 0}`);
+  $('score').textContent = parts.length ? 'Проти ШІ (перемоги:поразки): ' + parts.join(' · ') : '';
+  const w = (d.w1 || 0) + (d.w2 || 0) + (d.w3 || 0); if (w) Store.setLabel('checkers', `Перемог над ШІ: ${w}` + (d.w3 ? ` (складно: ${d.w3})` : ''));
+}
+
+// ---- поле ----
+const sqs = [];
+for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+  const s = document.createElement('div'); s.className = 'sq ' + ((r + c) % 2 ? 'd' : 'l'); s.onclick = () => tap(r, c); $('board').appendChild(s); sqs.push(s);
+}
+MODES.forEach(m => { const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = m.name; b.onclick = () => { mode = m; init(); }; $('modes').appendChild(b); });
+
+function tap(r, c) {
+  if (over || thinking || (mode.depth && turn === -1)) return;
+  if (sel) {
+    const opts = moves.filter(m => m.path[0][0] === sel[0] && m.path[0][1] === sel[1] && m.path.at(-1)[0] === r && m.path.at(-1)[1] === c);
+    if (opts.length) return doMove(opts.sort((a, b) => b.caps.length - a.caps.length)[0]);
+  }
+  if (Math.sign(B[r][c]) === turn && moves.some(m => m.path[0][0] === r && m.path[0][1] === c)) { sel = [r, c]; Sound.beep(700, .03, 'triangle', .02); render(); }
+  else if (Math.sign(B[r][c]) === turn && moves[0] && moves[0].caps.length) { sel = null; render(); $('status').textContent = 'Бити обов’язково — обери шашку з жовтою рамкою'; }
+  else { sel = null; render(); }
+}
+function render() {
+  const dest = sel ? moves.filter(m => m.path[0][0] === sel[0] && m.path[0][1] === sel[1]).map(m => m.path.at(-1)) : [];
+  const mustFrom = moves[0] && moves[0].caps.length ? moves.map(m => m.path[0]) : [];
+  const myTurn = !over && !(mode.depth && turn === -1);
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const s = sqs[r * 8 + c], p = B[r][c];
+    s.classList.toggle('sel', !!sel && sel[0] === r && sel[1] === c);
+    s.classList.toggle('can', dest.some(([a, b]) => a === r && b === c));
+    s.classList.toggle('last', last.some(([a, b]) => a === r && b === c));
+    s.classList.toggle('must', myTurn && mustFrom.some(([a, b]) => a === r && b === c));
+    s.innerHTML = p ? `<div class="pc ${p > 0 ? 'w' : 'b'}">${Math.abs(p) === 2 ? '♛' : ''}</div>` : '';
+  }
+  [...$('modes').children].forEach((b, i) => b.classList.toggle('on', MODES[i] === mode));
+  if (!over) $('status').textContent = thinking ? 'Комп’ютер думає…' : mode.depth ? (turn === 1 ? 'Твій хід (білі)' : 'Хід комп’ютера') : (turn === 1 ? 'Хід білих' : 'Хід чорних');
+}
+function fit() {
+  const land = isLand();
+  const c = Math.floor(land ? Math.min((innerHeight - 30) / 8, (innerWidth - 310) / 8) : Math.min((innerWidth - 28) / 8, (innerHeight - 190) / 8, 72));
+  $('board').style.setProperty('--c', Math.max(28, c) + 'px');
+}
+addEventListener('resize', fit); fit();
+label(); init();
+</script>
+</body>
+</html>
